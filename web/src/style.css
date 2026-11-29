@@ -31,3 +31,23 @@
 @media (prefers-reduced-motion: reduce) {
   .spinner { animation-duration: 4s; } /* slower, not stopped: it still says "working" */
 }
+
+/* Pick cards follow the width of the chat column, not the window.
+   Narrow: airline, times, then price and button on a bottom row. Wide: one row of three columns. */
+.picks { container-type: inline-size; }
+.flight-row { display: grid; }
+.flight-airline { padding: 0.75rem 1rem 0; }
+.flight-times { padding: 0.5rem 1rem 0.75rem; }
+.flight-action {
+  display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
+  padding: 0.5rem 1rem; border-top: 1px solid theme('colors.rule');
+}
+@container (min-width: 34rem) {
+  .flight-row { grid-template-columns: 10rem 1fr auto; align-items: center; padding: 0.75rem 0; }
+  .flight-airline, .flight-times { padding: 0 1rem; }
+  .flight-times { border-left: 1px solid theme('colors.rule'); }
+  .flight-action {
+    flex-direction: column; align-items: flex-end; gap: 0.375rem;
+    padding: 0 1rem; border-top: 0; border-left: 1px solid theme('colors.rule');
+  }
+}
