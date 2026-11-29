@@ -1,0 +1,24 @@
+# Paste this at https://api.slack.com/apps > Create New App > From a manifest.
+# Replace YOUR-HOST with the deployed server's host before saving.
+display_information:
+  name: Travel Assistant
+features:
+  app_home:
+    home_tab_enabled: false
+    messages_tab_enabled: true # people DM the bot in its Messages tab
+    messages_tab_read_only_enabled: false # and may write there, not only read
+  bot_user:
+    display_name: Travel Assistant
+oauth_config:
+  scopes:
+    bot:
+      - im:history # receive message.im: what people write to the bot in a DM
+      - chat:write # post the reply and update it (chat.postMessage, chat.update)
+settings:
+  event_subscriptions:
+    request_url: https://YOUR-HOST/slack/events
+    bot_events:
+      - message.im
+  org_deploy_enabled: false
+  socket_mode_enabled: false # Events API over HTTP
+  token_rotation_enabled: false

@@ -1,13 +1,16 @@
 import json
 import logging
+import time
 from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
 from pydantic_ai.messages import ModelResponse, ToolCallPart
+from slack_sdk.signature import SignatureVerifier
 
 from app.assistant.agent import build_agent
 from app.assistant.runner import APOLOGY, Runner
+from app.channels.slack import mount_slack
 from app.channels.web import create_app
 from app.config import Settings
 from app.services.catalog import Catalog
@@ -252,3 +255,57 @@ def test_new_conversation_keeps_the_history_but_the_model_forgets(tmp_path):
 def test_out_of_range_history_parameters_are_rejected(tmp_path, query):
     client = TestClient(make_app(tmp_path, scripted("hi").model))
     assert client.get(f"/api/history?{query}").status_code == 422
+
+
+SIGNING_SECRET = "test-signing-secret"
+
+
+def make_slack_app(tmp_path, script, token="xoxb-test", secret=SIGNING_SECRET):
+    """The web app with mount_slack applied, as main.py does it. Returns the app and whether Slack was mounted."""
+    conversations = stored(tmp_path)
+    runner = Runner(agent=build_agent(script.model), conversations=conversations, catalog=Catalog(FallbackProvider()))
+    settings = Settings(
+        model_id="unused", database_path=str(tmp_path / "web.db"), cookie_secure=False,
+        slack_bot_token=token, slack_signing_secret=secret,
+    )
+    app = create_app(runner, conversations, settings)
+    return app, mount_slack(app, runner, settings)
+
+
+def slack_headers(body: str, secret: str = SIGNING_SECRET) -> dict:
+    """The headers Slack signs a request with, as Slack computes them."""
+    timestamp = str(int(time.time()))
+    signature = SignatureVerifier(secret).generate_signature(timestamp=timestamp, body=body)
+    return {"x-slack-request-timestamp": timestamp, "x-slack-signature": signature, "content-type": "application/json"}
+
+
+@pytest.mark.parametrize(("token", "secret"), [(None, None), ("xoxb-test", None), (None, SIGNING_SECRET)])
+def test_without_both_slack_settings_there_is_no_slack_route(tmp_path, token, secret):
+    app, mounted = make_slack_app(tmp_path, scripted("never"), token=token, secret=secret)
+    assert mounted is False
+    assert TestClient(app).post("/slack/events", json={}).status_code == 404
+
+
+def test_a_badly_signed_slack_event_is_rejected_and_never_answered(tmp_path):
+    script = scripted("never")
+    app, mounted = make_slack_app(tmp_path, script)
+    assert mounted is True
+    body = json.dumps({
+        "type": "event_callback", "team_id": "T1", "event_id": "Ev1",
+        "event": {"type": "message", "channel_type": "im", "channel": "D1", "user": "U1", "text": "hi", "ts": "1.1"},
+    })
+    response = TestClient(app).post("/slack/events", content=body, headers=slack_headers(body, secret="not-the-secret"))
+    assert response.status_code == 401
+    assert "set-cookie" not in response.headers
+    assert script.user_texts_seen == []
+    assert stored(tmp_path).history("slack:T1:U1") == []
+
+
+def test_a_correctly_signed_url_verification_gets_its_challenge_back(tmp_path):
+    # This is what Slack sends when the request URL is saved in the app settings.
+    app, _ = make_slack_app(tmp_path, scripted("never"))
+    body = json.dumps({"type": "url_verification", "challenge": "c-123", "token": "unused"})
+    response = TestClient(app).post("/slack/events", content=body, headers=slack_headers(body))
+    assert response.status_code == 200
+    assert response.json() == {"challenge": "c-123"}
+    assert "set-cookie" not in response.headers  # Slack is not a browser: no uid cookie

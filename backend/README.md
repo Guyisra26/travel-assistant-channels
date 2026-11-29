@@ -11,7 +11,8 @@ uv run python -m app.chat --user dana   # talk to the agent; each --user has the
 ```
 
 Layout: `app/domain` (data types), `app/services` (search), `app/assistant` (the agent and its tools),
-`app/storage` (SQLite), `app/chat.py` (terminal channel), `app/channels/web.py` (web channel), `app/bootstrap.py` (wiring).
+`app/storage` (SQLite), `app/chat.py` (terminal channel), `app/channels/web.py` (web channel),
+`app/channels/slack.py` and `slack_blocks.py` (Slack channel), `app/bootstrap.py` (wiring).
 Dependencies point one way: `assistant -> services -> domain`.
 
 ## Web server
@@ -30,3 +31,21 @@ Each browser gets a random id in an HttpOnly `uid` cookie; its conversation key 
 | `GET /api/history?limit=30&before=<id>` | One page of this browser's messages, oldest first, with `has_more`. `limit` is 1-100; pass the oldest id of a page as `before` to get the page before it. |
 | `POST /api/conversation/new` | 204. The model forgets the conversation so far; the history shown is kept. |
 | `POST /api/chat` | Body: an AG-UI `RunAgentInput`; only the text of the last (user) message is used, at most 4000 characters. Answers with AG-UI events over `text/event-stream`. |
+
+## Slack
+
+The bot answers direct messages. Slack POSTs each event to `POST /slack/events` on this same server
+(Events API over HTTP, not Socket Mode), so the server must be reachable from the internet over https.
+
+1. At https://api.slack.com/apps choose **Create New App > From a manifest**, pick the workspace and paste
+   [`../slack/manifest.yaml`](../slack/manifest.yaml).
+2. **Install to Workspace** (Settings > Install App).
+3. Copy the **Bot User OAuth Token** (OAuth & Permissions, `xoxb-...`) into `SLACK_BOT_TOKEN` and the
+   **Signing Secret** (Basic Information > App Credentials) into `SLACK_SIGNING_SECRET` in `.env`, then restart the server.
+   Its startup log says `Slack channel enabled`. Without both values the server runs without Slack and the route does not exist.
+4. In **Event Subscriptions**, set the Request URL to `https://<deployed host>/slack/events`. Slack sends a signed
+   check to it and shows "Verified" when the server answers.
+
+A direct message with the bot is one continuous conversation per Slack user, and the bot remembers it across messages.
+Writing `new conversation` (or `new`) makes it forget what was said so far and start again.
+Each conversation is keyed by the workspace and user id from the signed event (`slack:<team id>:<user id>`), so one person never sees another's.

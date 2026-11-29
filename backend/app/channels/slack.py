@@ -1,0 +1,123 @@
+"""The Slack channel: a direct message with the bot.
+
+Like every channel it does two things only: decide the conversation key and
+show the reply. The turn itself is run by Runner.run_turn, as in every channel.
+
+A DM with the bot is one continuous conversation per Slack user, until they
+write "new conversation". The key is "slack:<team id>:<user id>", taken from
+the event Slack signed, never from the message text. The team id is part of it
+because a user id is only unique inside one workspace.
+
+How a message travels (Events API over HTTP): Slack POSTs the event to
+/slack/events. Bolt checks the request's signature with the signing secret,
+answers Slack 200 straight away (Slack wants that within 3 seconds, or it sends
+the event again), and only then runs our listener as a background task. So a
+turn may take as long as it needs; the user sees "Working on it…" meanwhile.
+"""
+
+import asyncio
+import logging
+from collections import deque
+
+from fastapi import FastAPI, Request
+from slack_bolt.adapter.fastapi.async_handler import AsyncSlackRequestHandler
+from slack_bolt.async_app import AsyncApp
+
+from app.assistant.runner import CardReady, Runner, ToolCalled
+from app.channels.slack_blocks import blocks_for_reply
+from app.channels.web import MAX_TEXT_CHARS
+from app.config import Settings
+
+log = logging.getLogger(__name__)
+
+WORKING = "Working on it…"
+# The line shown while a tool runs. A tool not listed here shows WORKING.
+PROGRESS = {"search_flights": "Searching flights…", "search_hotels": "Searching hotels…"}
+NEW_CONVERSATION_COMMANDS = {"new", "new conversation"}
+NEW_CONVERSATION_DONE = "Started a new conversation. I no longer remember what we discussed before."
+TOO_LONG = f"That message is too long for me. Please send a shorter one (at most {MAX_TEXT_CHARS} characters)."
+SEEN_LIMIT = 1000
+
+
+class SlackChannel:
+    """Answers one Slack message event. Knows nothing of Bolt, so tests drive it with a fake client.
+
+    `client` is anything with async chat_postMessage and chat_update, as
+    Slack's AsyncWebClient has.
+    """
+
+    def __init__(self, runner: Runner) -> None:
+        self._runner = runner
+        # The messages already answered, newest last; the oldest are forgotten past SEEN_LIMIT.
+        # This is memory of this one process: after a restart it is empty, so an
+        # event Slack redelivers right across a restart could be answered twice.
+        self._seen: deque[str] = deque(maxlen=SEEN_LIMIT)
+
+    async def handle_message(self, event: dict, team_id: str, client) -> None:
+        text = (event.get("text") or "").strip()
+        # Only a person's own new message in a DM. A bot's message (our own
+        # replies included) has bot_id; an edit or a delete has a subtype.
+        if event.get("channel_type") != "im" or event.get("bot_id") or event.get("subtype") or not text or not event.get("user"):
+            return
+
+        # Slack sends an event again when it did not get a 200 fast enough; answer it once.
+        message_id = event.get("client_msg_id") or f"{event['channel']}:{event['ts']}"
+        if message_id in self._seen:
+            return
+        self._seen.append(message_id)  # before any await, so a retry arriving meanwhile is already seen
+
+        key = f"slack:{team_id}:{event['user']}"
+        channel = event["channel"]
+
+        if text.lower() in NEW_CONVERSATION_COMMANDS:
+            self._runner.start_new_conversation(key)
+            await client.chat_postMessage(channel=channel, text=NEW_CONVERSATION_DONE)
+            return
+
+        if len(text) > MAX_TEXT_CHARS:
+            await client.chat_postMessage(channel=channel, text=TOO_LONG)  # nothing is saved
+            return
+
+        try:
+            placeholder = await client.chat_postMessage(channel=channel, text=WORKING)
+            ts = placeholder["ts"]
+            progress: list[asyncio.Task] = []
+
+            def on_event(happened: ToolCalled | CardReady) -> None:
+                # The runner calls this synchronously, so the Slack call runs as its own task.
+                if isinstance(happened, ToolCalled):
+                    line = PROGRESS.get(happened.name, WORKING)
+                    progress.append(asyncio.create_task(client.chat_update(channel=channel, ts=ts, text=line)))
+
+            reply = await self._runner.run_turn(key, text, on_event)
+            # Wait for every progress line first, so a late one can never overwrite
+            # the answer. A failed progress line is only cosmetic, so it is not raised.
+            await asyncio.gather(*progress, return_exceptions=True)
+            await client.chat_update(channel=channel, ts=ts, text=reply.text, blocks=blocks_for_reply(reply.text, reply.cards))
+        except Exception:  # noqa: BLE001 - Slack refused a call; whatever the runner saved stays saved
+            log.exception("slack_delivery_failed conversation=%s", key)
+
+
+def mount_slack(app: FastAPI, runner: Runner, settings: Settings) -> bool:
+    """Add POST /slack/events to the app when both Slack settings are present. Returns whether it did.
+
+    Without them nothing is added, so the server still runs, without Slack.
+    """
+    if not (settings.slack_bot_token and settings.slack_signing_secret):
+        return False
+    bolt = AsyncApp(token=settings.slack_bot_token, signing_secret=settings.slack_signing_secret)
+    channel = SlackChannel(runner)
+
+    @bolt.event("message")
+    async def on_message(event: dict, body: dict, client) -> None:
+        # Bolt calls this only for a request whose signature it verified, after it
+        # has already answered Slack 200. body["team_id"] is the workspace the event came from.
+        await channel.handle_message(event, body["team_id"], client)
+
+    handler = AsyncSlackRequestHandler(bolt)
+
+    @app.post("/slack/events")
+    async def slack_events(request: Request):
+        return await handler.handle(request)
+
+    return True

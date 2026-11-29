@@ -1,6 +1,6 @@
 """Wire the app together once: database, agent, catalog, runner.
 
-Every channel (terminal, web) starts from here, so they all talk to the same
+Every channel (terminal, web, Slack) starts from here, so they all talk to the same
 kind of runner over the same database.
 """
 

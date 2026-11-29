@@ -61,6 +61,8 @@ def create_app(runner: Runner, conversations: Conversations, settings: Settings)
     @app.middleware("http")
     async def identify(request: Request, call_next):
         """Give each browser a random id the first time it calls, and remember it in a cookie."""
+        if request.url.path == "/slack/events":  # Slack's servers, not a browser: no id, no cookie
+            return await call_next(request)
         uid = request.cookies.get(COOKIE_NAME)
         is_new = not uid
         if is_new:
