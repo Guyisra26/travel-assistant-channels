@@ -1,0 +1,47 @@
+"""A fake model for tests: it plays a script instead of thinking.
+
+Each step is what "the model" answers on one request: either a tool call or a
+final text. The fake also records what it was shown, so a test can check what
+reached the model.
+"""
+
+import json
+from dataclasses import dataclass, field
+
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, UserPromptPart
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
+
+
+@dataclass
+class Script:
+    steps: list[ToolCallPart | str]
+    tool_names_seen: set[str] = field(default_factory=set)
+    user_texts_seen: list[list[str]] = field(default_factory=list)  # one list per model request
+    instructions_seen: list[str | None] = field(default_factory=list)
+    _next: int = 0
+
+    def _answer(self, messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        self.tool_names_seen |= {t.name for t in info.function_tools}
+        self.instructions_seen.append(info.instructions)
+        self.user_texts_seen.append([
+            p.content for m in messages for p in m.parts
+            if isinstance(p, UserPromptPart) and isinstance(p.content, str)
+        ])
+        step = self.steps[min(self._next, len(self.steps) - 1)]
+        self._next += 1
+        return ModelResponse(parts=[TextPart(step) if isinstance(step, str) else step])
+
+    async def _stream(self, messages: list[ModelMessage], info: AgentInfo):
+        for index, part in enumerate(self._answer(messages, info).parts):
+            if isinstance(part, TextPart):
+                yield part.content
+            else:
+                yield {index: DeltaToolCall(name=part.tool_name, json_args=json.dumps(part.args))}
+
+    @property
+    def model(self) -> FunctionModel:
+        return FunctionModel(self._answer, stream_function=self._stream)
+
+
+def scripted(*steps: ToolCallPart | str) -> Script:
+    return Script(list(steps))
