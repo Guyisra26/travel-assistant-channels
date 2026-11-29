@@ -4,12 +4,17 @@ import os
 from dataclasses import dataclass
 
 DEFAULT_MODEL_ID = "anthropic:claude-opus-5-5"
+DEFAULT_DATABASE_PATH = "data/app.db"
 
 
 @dataclass(frozen=True)
 class Settings:
     model_id: str
+    database_path: str
 
 
 def load_settings() -> Settings:
-    return Settings(model_id=os.environ.get("MODEL_ID") or DEFAULT_MODEL_ID)
+    return Settings(
+        model_id=os.environ.get("MODEL_ID") or DEFAULT_MODEL_ID,
+        database_path=os.environ.get("DATABASE_PATH") or DEFAULT_DATABASE_PATH,
+    )
