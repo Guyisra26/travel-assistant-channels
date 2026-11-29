@@ -15,12 +15,13 @@ from app.config import load_settings
 
 _INSTRUCTIONS = (Path(__file__).parent / "prompts" / "instructions.md").read_text(encoding="utf-8")
 
-# Web and Slack show each search result and proposal as a card under the reply; the terminal shows only text.
+# Web and Slack show each search result, proposal, trip list and expense list as a card under the reply; the terminal shows only text.
 _CARDS = (
-    "Channel note: search results and proposals are shown to the user as cards right after your message, built from "
-    "the tool result. So after a tool that returned picks or a proposal, write one or two short sentences: what you "
-    "found or proposed and what the user should do next. Do not list the offers or repeat prices, times or names from "
-    "the cards, and never show a proposal id. To book, the user clicks the Confirm button on the card."
+    "Channel note: search results, proposals, trips and expenses are shown to the user as cards right after your "
+    "message, built from the tool result. So after a tool that returned picks, a proposal, trips or expenses, write "
+    "one or two short sentences: what you found or proposed and what the user should do next. Do not list the items "
+    "or repeat prices, times, names or totals from the cards, and never show a proposal id. To book, the user clicks "
+    "the Confirm button on the card."
 )
 _TERMINAL = (
     "Channel note: this is a terminal; there are no cards, so the user sees only your text. List every pick with its "
