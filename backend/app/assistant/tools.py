@@ -6,6 +6,11 @@ It never sees this code, so the docstring is the tool's real interface.
 The model chooses the arguments, so they are checked here. A bad input is not a
 crash: raising ModelRetry sends the message back to the model, which then asks
 the user. Each message ends with what the model should do next.
+
+The tools are `async def` although they await nothing: a plain `def` tool is run
+in a worker thread, and when the model calls two tools in one step, two threads
+would use the one SQLite connection at the same time. An async tool runs on the
+event loop's single thread, like everything else that touches the database.
 """
 
 from datetime import date
@@ -28,7 +33,7 @@ def _require_not_past(field: str, day: date, today: date) -> None:
         raise ModelRetry(f"{field} {day.isoformat()} is in the past (today is {today.isoformat()}). Ask the user for a future date.")
 
 
-def search_flights(ctx: RunContext[Deps], origin: str, destination: str, day: date) -> list[dict]:
+async def search_flights(ctx: RunContext[Deps], origin: str, destination: str, day: date) -> list[dict]:
     """Search one-way flights on one day. Returns up to three labelled picks, each with a reason and its travel policy result.
 
     Args:
@@ -47,7 +52,7 @@ def search_flights(ctx: RunContext[Deps], origin: str, destination: str, day: da
     return [{**pick.model_dump(mode="json"), "policy": check_flight(pick.offer).model_dump()} for pick in picks]
 
 
-def search_hotels(ctx: RunContext[Deps], city: str, check_in: date, check_out: date) -> list[dict]:
+async def search_hotels(ctx: RunContext[Deps], city: str, check_in: date, check_out: date) -> list[dict]:
     """Search hotels in a city for a stay. Returns up to three labelled picks, each with a reason and its travel policy result.
 
     Args:
@@ -66,7 +71,7 @@ def search_hotels(ctx: RunContext[Deps], city: str, check_in: date, check_out: d
     return [{**pick.model_dump(mode="json"), "policy": check_hotel(pick.offer).model_dump()} for pick in picks]
 
 
-def propose_trip(
+async def propose_trip(
     ctx: RunContext[Deps],
     flight_offer_id: str | None = None,
     return_flight_offer_id: str | None = None,

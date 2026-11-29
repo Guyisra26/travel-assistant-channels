@@ -254,3 +254,27 @@ async def test_after_a_confirm_the_next_turn_tells_the_model_the_current_state(t
     last = script.instructions_seen[-1]
     assert "Current state (from the system, always trust this over the conversation):" in last
     assert f"Trip {trip.id}" in last and trip.confirmation_code in last and "Status: booked" in last
+
+
+async def test_tools_run_on_the_event_loop_thread_so_the_database_is_never_used_from_two_threads(tmp_path):
+    # A real model may call two tools in one step. Tools that ran in worker threads
+    # would then use the one SQLite connection at the same time, which fails.
+    import threading
+
+    threads = []
+
+    class RecordingProvider(FallbackProvider):
+        def search_hotels(self, city, check_in, check_out):
+            threads.append(threading.get_ident())
+            return super().search_hotels(city, check_in, check_out)
+
+    runner = Runner(
+        agent=build_agent(scripted(ToolCallPart("search_hotels", HOTEL_ARGS), "done").model),
+        conversations=Conversations(connect(tmp_path / "t.db")),
+        catalog=Catalog(RecordingProvider()),
+        booking=booking_of(tmp_path),
+        today=lambda: date(2026, 11, 29),
+    )
+    reply = await runner.run_turn("slack:U1", "hotels in Berlin")
+    assert reply.ok
+    assert threads == [threading.get_ident()]
