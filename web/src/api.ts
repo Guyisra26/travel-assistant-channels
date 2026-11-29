@@ -1,5 +1,5 @@
 import { createSseParser } from './sse';
-import type { AguiEvent, HistoryPage } from './types';
+import type { AguiEvent, HistoryPage, ProposalReply } from './types';
 
 // Paths are relative: Vite proxies /api in dev, FastAPI serves both in production.
 // The identity cookie travels by itself (same origin); the client never sends a user id.
@@ -53,4 +53,18 @@ export async function streamChat(text: string, onEvent: (event: AguiEvent) => vo
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   for (let read = await reader.read(); !read.done; read = await reader.read()) feed(read.value);
   if (!finished) throw new Error('The connection closed before the reply arrived. Try again.');
+}
+
+/**
+ * Confirm or cancel a proposal. The click goes straight to the server, never through the model.
+ * A 409 (already cancelled, expired...) still carries the current card, plus a sentence saying why.
+ */
+export async function decideProposal(proposalId: string, action: 'confirm' | 'cancel'): Promise<ProposalReply> {
+  const response = await fetch(`/api/proposals/${encodeURIComponent(proposalId)}/${action}`, { method: 'POST' }).catch(() => {
+    throw new Error(UNREACHABLE);
+  });
+  const body = await response.json().catch(() => null);
+  if (response.ok) return { card: body.card, message: body.message, detail: null };
+  if (response.status === 409 && body?.card) return { card: body.card, message: null, detail: body.detail };
+  throw new Error(typeof body?.detail === 'string' ? body.detail : UNREACHABLE);
 }

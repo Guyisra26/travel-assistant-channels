@@ -1,5 +1,5 @@
 // All chat state, changed only by this reducer. History pages and live AG-UI events both end up here.
-import type { AguiEvent, Card, ServerMessage } from './types';
+import type { AguiEvent, Card, ServerMessage, TripProposal } from './types';
 
 export type Message =
   | { id: string; role: 'user'; text: string }
@@ -23,7 +23,8 @@ export type Action =
   | { type: 'sent'; text: string; now: number }
   | { type: 'event'; event: AguiEvent }
   | { type: 'failed'; message: string }
-  | { type: 'new_conversation' };
+  | { type: 'new_conversation' }
+  | { type: 'proposal_decided'; card: TripProposal; message: ServerMessage | null };
 
 export const initialState: ChatState = { messages: [], hasMore: false, oldestId: null, historyStatus: 'loading', run: null };
 
@@ -61,6 +62,12 @@ export function chatReducer(state: ChatState, action: Action): ChatState {
       return state.run ? finish(state, state.run, action.message, 'error') : state;
     case 'new_conversation':
       return { ...state, messages: [...state.messages, { id: nextId(), role: 'divider' }] };
+    case 'proposal_decided': {
+      // The server's card replaces every copy of this proposal; its message (first decision only) goes last.
+      const replace = (c: Card) => (c.kind === 'trip_proposal' && c.proposal_id === action.card.proposal_id ? action.card : c);
+      const messages = state.messages.map((m) => (m.role === 'assistant' ? { ...m, cards: m.cards.map(replace) } : m));
+      return { ...state, messages: action.message ? [...messages, fromServer(action.message)] : messages };
+    }
   }
 }
 

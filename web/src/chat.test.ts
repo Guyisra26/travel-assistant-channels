@@ -71,3 +71,25 @@ describe('format', () => {
     expect(daysBetween('2026-12-08', '2026-12-11')).toBe(3);
   });
 });
+
+describe('proposal decisions', () => {
+  const proposal = (status: 'pending' | 'confirmed'): Card => ({
+    kind: 'trip_proposal', proposal_id: 'p1', status, outbound: null, return_flight: null, hotel: null,
+    total_cents: 30000, currency: 'EUR', policy: { level: 'ok', violations: [] }, business_reason: null,
+    expires_at: '2026-11-29T20:00:00+00:00', confirmation_code: status === 'confirmed' ? 'ABC123' : null, simulated: true,
+  });
+  const withProposal = () =>
+    run(initialState, { type: 'CUSTOM', name: 'card', value: proposal('pending') }, { type: 'TEXT_MESSAGE_CONTENT', messageId: 'm', delta: 'Here it is.' }, { type: 'RUN_FINISHED' });
+  const booked: ServerMessage = { id: 99, role: 'assistant', text: 'Booked.', status: 'ok', created_at: '', cards: [] };
+
+  it('replaces the card in place and appends the server message', () => {
+    const state = chatReducer(withProposal(), { type: 'proposal_decided', card: proposal('confirmed') as never, message: booked });
+    expect(state.messages[1]).toMatchObject({ cards: [{ status: 'confirmed', confirmation_code: 'ABC123' }] });
+    expect(state.messages.at(-1)).toMatchObject({ id: '99', text: 'Booked.' });
+  });
+
+  it('appends nothing on a repeated click', () => {
+    const state = chatReducer(withProposal(), { type: 'proposal_decided', card: proposal('confirmed') as never, message: null });
+    expect(state.messages).toHaveLength(2);
+  });
+});

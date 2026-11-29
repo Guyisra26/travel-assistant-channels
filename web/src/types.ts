@@ -34,11 +34,37 @@ export type HotelOffer = {
   source: Source;
 };
 
-export type Pick<O> = { label: PickLabel; reason: string; offer: O };
+/** The travel policy result the server attached to an offer. Older history cards have none. */
+export type PickPolicy = { level: 'ok' | 'soft' | 'hard'; rule: string | null; message: string | null };
+
+export type Pick<O> = { label: PickLabel; reason: string; offer: O; policy?: PickPolicy };
+
+export type ProposalStatus = 'pending' | 'confirmed' | 'sent_for_review' | 'cancelled' | 'expired';
+
+/** A trip the user can confirm or cancel. Its status is the server's; the browser only shows it. */
+export type TripProposal = {
+  kind: 'trip_proposal';
+  proposal_id: string;
+  status: ProposalStatus;
+  outbound: FlightOffer | null;
+  return_flight: FlightOffer | null;
+  hotel: HotelOffer | null;
+  total_cents: number;
+  currency: string;
+  policy: { level: 'ok' | 'soft'; violations: { rule: string; message: string }[] };
+  business_reason: string | null;
+  expires_at: string; // ISO UTC
+  confirmation_code: string | null;
+  simulated: boolean;
+};
 
 export type Card =
   | { kind: 'flight_picks'; picks: Pick<FlightOffer>[] }
-  | { kind: 'hotel_picks'; picks: Pick<HotelOffer>[] };
+  | { kind: 'hotel_picks'; picks: Pick<HotelOffer>[] }
+  | TripProposal;
+
+/** What confirm and cancel answer: the card as it is now, and the message to append the first time. */
+export type ProposalReply = { card: TripProposal; message: ServerMessage | null; detail: string | null };
 
 /** One message as /api/history returns it. */
 export type ServerMessage = {

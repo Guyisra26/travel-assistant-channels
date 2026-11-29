@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
-import { fetchHistory, startNewConversation, streamChat } from './api';
-import { CardView } from './cards';
+import { decideProposal, fetchHistory, startNewConversation, streamChat } from './api';
+import { CardView, type Decide } from './cards';
 import { chatReducer, initialState, retryText, type Message, type Run } from './chat';
 
 const TOOL_LINES: Record<string, string> = {
@@ -54,6 +54,16 @@ export default function App() {
       dispatch({ type: 'failed', message: error instanceof Error ? error.message : 'The reply did not arrive.' });
     }
   }
+
+  const decide: Decide = async (proposalId, action) => {
+    try {
+      const reply = await decideProposal(proposalId, action);
+      dispatch({ type: 'proposal_decided', card: reply.card, message: reply.message });
+      return reply.detail;
+    } catch (error) {
+      return error instanceof Error ? error.message : 'The request did not go through. Try again.';
+    }
+  };
 
   async function loadEarlier() {
     setLoadingEarlier(true);
@@ -122,6 +132,7 @@ export default function App() {
               message={m}
               busy={busy}
               onChoose={send}
+              onDecide={decide}
               onRetry={i === state.messages.length - 1 && retry ? () => send(retry) : null}
             />
           ))}
@@ -153,7 +164,9 @@ function EmptyState({ onPick }: { onPick: (text: string) => void }) {
   );
 }
 
-function MessageView({ message: m, busy, onChoose, onRetry }: { message: Message; busy: boolean; onChoose: (text: string) => void; onRetry: (() => void) | null }) {
+type MessageProps = { message: Message; busy: boolean; onChoose: (text: string) => void; onDecide: Decide; onRetry: (() => void) | null };
+
+function MessageView({ message: m, busy, onChoose, onDecide, onRetry }: MessageProps) {
   if (m.role === 'divider') {
     return (
       <li className="flex items-center gap-3 text-xs text-muted">
@@ -189,7 +202,7 @@ function MessageView({ message: m, busy, onChoose, onRetry }: { message: Message
         <Markdown>{m.text}</Markdown>
       </div>
       {m.cards.map((card, i) => (
-        <CardView key={i} card={card} onChoose={onChoose} disabled={busy} />
+        <CardView key={i} card={card} onChoose={onChoose} onDecide={onDecide} disabled={busy} />
       ))}
     </li>
   );
@@ -206,7 +219,7 @@ function RunView({ run }: { run: Run }) {
         <span className="tabular-nums text-xs">{seconds} s</span>
       </p>
       {run.cards.map((card, i) => (
-        <CardView key={i} card={card} onChoose={() => {}} disabled />
+        <CardView key={i} card={card} onChoose={() => {}} onDecide={async () => null} disabled />
       ))}
     </li>
   );
