@@ -58,10 +58,28 @@ export type TripProposal = {
   simulated: boolean;
 };
 
+/** A booked trip, newest first in the trips card. */
+export type Trip = {
+  id: number;
+  status: 'booked' | 'sent_for_review';
+  confirmation_code: string;
+  total_cents: number;
+  currency: string;
+  created_at: string;
+  outbound: FlightOffer | null;
+  return_flight: FlightOffer | null;
+  hotel: HotelOffer | null;
+};
+
+export type Expense = { id: number; trip_id: number; description: string; amount_cents: number; currency: string; created_at: string };
+
 export type Card =
   | { kind: 'flight_picks'; picks: Pick<FlightOffer>[] }
   | { kind: 'hotel_picks'; picks: Pick<HotelOffer>[] }
-  | TripProposal;
+  | TripProposal
+  | { kind: 'trips'; trips: Trip[] }
+  // currency is null when the expenses mix currencies: then there is no single total to show.
+  | { kind: 'expenses'; expenses: Expense[]; total_cents: number; currency: string | null };
 
 /** What confirm and cancel answer: the card as it is now, and the message to append the first time. */
 export type ProposalReply = { card: TripProposal; message: ServerMessage | null; detail: string | null };

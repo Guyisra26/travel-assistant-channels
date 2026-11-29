@@ -1,6 +1,6 @@
 // The cards a tool result becomes. Every value shown here comes from the card, never from the reply text.
 import { useState } from 'react';
-import type { Card, FlightOffer, HotelOffer, PickLabel, PickPolicy, Source, TripProposal } from './types';
+import type { Card, Expense, FlightOffer, HotelOffer, PickLabel, PickPolicy, Source, Trip, TripProposal } from './types';
 import { clockTime, daysBetween, formatMoney, shortDate } from './format';
 
 const LABELS: Record<PickLabel, string> = {
@@ -16,14 +16,32 @@ type Choose = { onChoose: (text: string) => void; disabled: boolean };
 export type Decide = (proposalId: string, action: 'confirm' | 'cancel') => Promise<string | null>;
 
 export function CardView({ card, onDecide, ...choose }: { card: Card; onDecide: Decide } & Choose) {
-  if (card.kind === 'trip_proposal') return <ProposalCard proposal={card} onDecide={onDecide} disabled={choose.disabled} />;
-  return (
-    <ul className="picks space-y-3">
-      {card.kind === 'flight_picks'
-        ? card.picks.map((p) => <FlightCard key={p.offer.id} {...p} {...choose} />)
-        : card.picks.map((p) => <HotelCard key={p.offer.id} {...p} {...choose} />)}
-    </ul>
-  );
+  switch (card.kind) {
+    case 'flight_picks':
+      return (
+        <ul className="picks space-y-3">
+          {card.picks.map((p) => (
+            <FlightCard key={p.offer.id} {...p} {...choose} />
+          ))}
+        </ul>
+      );
+    case 'hotel_picks':
+      return (
+        <ul className="picks space-y-3">
+          {card.picks.map((p) => (
+            <HotelCard key={p.offer.id} {...p} {...choose} />
+          ))}
+        </ul>
+      );
+    case 'trip_proposal':
+      return <ProposalCard proposal={card} onDecide={onDecide} disabled={choose.disabled} />;
+    case 'trips':
+      return <TripsCard trips={card.trips} />;
+    case 'expenses':
+      return <ExpensesCard expenses={card.expenses} totalCents={card.total_cents} currency={card.currency} />;
+    default:
+      return null; // a card kind this client does not know yet (the server adds kinds over time): show the text only
+  }
 }
 
 /** The recommended pick gets a teal edge; the others stay neutral so the eye lands on it first. */
@@ -189,14 +207,7 @@ function ProposalCard({ proposal: p, onDecide, disabled }: { proposal: TripPropo
       <dl className="divide-y divide-rule px-4">
         {p.outbound ? <FlightLine title="Outbound" flight={p.outbound} /> : null}
         {p.return_flight ? <FlightLine title="Return" flight={p.return_flight} /> : null}
-        {p.hotel ? (
-          <Line
-            title="Hotel"
-            main={p.hotel.name}
-            detail={`${daysBetween(p.hotel.check_in, p.hotel.check_out)} nights, ${shortDate(p.hotel.check_in)} to ${shortDate(p.hotel.check_out)}`}
-            price={formatMoney(p.hotel.total_cents, p.hotel.currency)}
-          />
-        ) : null}
+        {p.hotel ? <HotelLine hotel={p.hotel} /> : null}
       </dl>
 
       {review ? (
@@ -273,6 +284,17 @@ function FlightLine({ title, flight: f }: { title: string; flight: FlightOffer }
   );
 }
 
+function HotelLine({ hotel: h }: { hotel: HotelOffer }) {
+  return (
+    <Line
+      title="Hotel"
+      main={h.name}
+      detail={`${daysBetween(h.check_in, h.check_out)} nights, ${shortDate(h.check_in)} to ${shortDate(h.check_out)}`}
+      price={formatMoney(h.total_cents, h.currency)}
+    />
+  );
+}
+
 function Line({ title, main, detail, price }: { title: string; main: string; detail: string; price: string }) {
   return (
     <div className="grid grid-cols-[5rem_1fr_auto] gap-x-3 py-2.5">
@@ -283,5 +305,72 @@ function Line({ title, main, detail, price }: { title: string; main: string; det
       </dd>
       <dd className="font-semibold tabular-nums">{price}</dd>
     </div>
+  );
+}
+
+const TRIP_STATUS: Record<Trip['status'], string> = { booked: 'Booked', sent_for_review: 'Waiting for manager review' };
+
+/** The user's booked trips, newest first, each with what it booked. */
+function TripsCard({ trips }: { trips: Trip[] }) {
+  return (
+    <section className="overflow-hidden rounded-lg border border-rule bg-white">
+      <h3 className="px-4 pb-1 pt-3 text-sm font-semibold">Your trips</h3>
+      <ul className="divide-y divide-rule">
+        {trips.map((t) => (
+          <li key={t.id} className="px-4 py-2">
+            <div className="flex items-baseline justify-between gap-3">
+              <p className="text-xs text-muted">
+                Trip {t.id}. {TRIP_STATUS[t.status]}. Confirmation <span className="font-semibold text-ink">{t.confirmation_code}</span>.
+              </p>
+              <span className="font-semibold tabular-nums">{formatMoney(t.total_cents, t.currency)}</span>
+            </div>
+            <dl className="divide-y divide-rule/60">
+              {t.outbound ? <FlightLine title="Outbound" flight={t.outbound} /> : null}
+              {t.return_flight ? <FlightLine title="Return" flight={t.return_flight} /> : null}
+              {t.hotel ? <HotelLine hotel={t.hotel} /> : null}
+            </dl>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** One row per flight and hotel stay, oldest first. A total only when every row is in one currency. */
+function ExpensesCard({ expenses, totalCents, currency }: { expenses: Expense[]; totalCents: number; currency: string | null }) {
+  return (
+    <section className="overflow-hidden rounded-lg border border-rule bg-white">
+      <h3 className="px-4 pb-1 pt-3 text-sm font-semibold">Your expenses</h3>
+      <div className="overflow-x-auto px-4 pb-2">
+        <table className="w-full text-left">
+          <thead className="text-xs text-muted">
+            <tr>
+              <th scope="col" className="py-1.5 pr-3 font-normal">Date</th>
+              <th scope="col" className="py-1.5 pr-3 font-normal">Description</th>
+              <th scope="col" className="py-1.5 pr-3 font-normal">Trip</th>
+              <th scope="col" className="py-1.5 text-right font-normal">Amount</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-rule">
+            {expenses.map((e) => (
+              <tr key={e.id}>
+                <td className="whitespace-nowrap py-2 pr-3 text-xs text-muted">{shortDate(e.created_at)}</td>
+                <td className="py-2 pr-3">{e.description}</td>
+                <td className="py-2 pr-3 text-xs text-muted">{e.trip_id}</td>
+                <td className="py-2 text-right tabular-nums">{formatMoney(e.amount_cents, e.currency)}</td>
+              </tr>
+            ))}
+          </tbody>
+          {currency ? (
+            <tfoot className="border-t border-ink/30">
+              <tr>
+                <th scope="row" colSpan={3} className="py-2 text-left font-semibold">Total</th>
+                <td className="py-2 text-right font-semibold tabular-nums">{formatMoney(totalCents, currency)}</td>
+              </tr>
+            </tfoot>
+          ) : null}
+        </table>
+      </div>
+    </section>
   );
 }
