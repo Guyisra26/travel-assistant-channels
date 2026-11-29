@@ -1,0 +1,9 @@
+.env
+.venv/
+__pycache__/
+*.db
+spike/
+node_modules/
+.pytest_cache/
+.superpowers/
+.DS_Store

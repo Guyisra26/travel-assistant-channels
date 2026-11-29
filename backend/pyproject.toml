@@ -1,0 +1,17 @@
+[project]
+name = "travel-assistant"
+version = "0.1.0"
+description = "A business-travel assistant across web and Slack"
+requires-python = ">=3.13"
+dependencies = [
+    "pydantic-ai-slim[anthropic,ag-ui]==2.77.0",
+    "python-dotenv",
+]
+
+[dependency-groups]
+dev = ["pytest", "pytest-asyncio"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+pythonpath = ["."]
+testpaths = ["tests"]
