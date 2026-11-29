@@ -11,6 +11,7 @@ Every query filters by conversation_key. That filter is what keeps one user's
 conversation invisible to another.
 """
 
+import json
 import sqlite3
 from dataclasses import dataclass
 
@@ -25,6 +26,7 @@ class DisplayMessage:
     text: str
     status: str  # "ok" or "error"
     created_at: str
+    cards: list[dict]  # the cards shown under the message, in order; empty for most messages
 
 
 class Conversations:
@@ -36,15 +38,16 @@ class Conversations:
         with self._conn:
             self._insert_message(key, role, text, status)
 
-    def save_turn(self, key: str, model_messages: list[ModelMessage], reply: str) -> None:
-        """Save a finished turn: what the model said and did, and the reply to show.
+    def save_turn(self, key: str, model_messages: list[ModelMessage], reply: str, cards: list[dict]) -> None:
+        """Save a finished turn: what the model said and did, and the reply and its cards to show.
 
         Both rows are written in one transaction, so either both are kept or neither is.
         """
         payload = ModelMessagesTypeAdapter.dump_json(model_messages).decode()
+        card_json = json.dumps(cards) if cards else None
         with self._conn:  # one transaction
             self._conn.execute("INSERT INTO turns (conversation_key, messages_json) VALUES (?, ?)", (key, payload))
-            self._insert_message(key, "assistant", reply, "ok")
+            self._insert_message(key, "assistant", reply, "ok", card_json)
 
     def history(self, key: str, limit: int = 30, before: int | None = None) -> list[DisplayMessage]:
         """The newest `limit` messages shown in this conversation, oldest first.
@@ -53,14 +56,21 @@ class Conversations:
         """
         rows = self._conn.execute(
             """
-            SELECT id, role, text, status, created_at FROM messages
+            SELECT id, role, text, status, created_at, card_json FROM messages
             WHERE conversation_key = ? AND (? IS NULL OR id < ?)
             ORDER BY id DESC LIMIT ?
             """,
             (key, before, before, limit),
         ).fetchall()
         return [
-            DisplayMessage(id=r["id"], role=r["role"], text=r["text"], status=r["status"], created_at=r["created_at"])
+            DisplayMessage(
+                id=r["id"],
+                role=r["role"],
+                text=r["text"],
+                status=r["status"],
+                created_at=r["created_at"],
+                cards=json.loads(r["card_json"]) if r["card_json"] else [],
+            )
             for r in reversed(rows)
         ]
 
@@ -90,8 +100,8 @@ class Conversations:
         ).fetchall()
         return [message for row in rows for message in ModelMessagesTypeAdapter.validate_json(row["messages_json"])]
 
-    def _insert_message(self, key: str, role: str, text: str, status: str) -> None:
+    def _insert_message(self, key: str, role: str, text: str, status: str, card_json: str | None = None) -> None:
         self._conn.execute(
-            "INSERT INTO messages (conversation_key, role, text, status) VALUES (?, ?, ?, ?)",
-            (key, role, text, status),
+            "INSERT INTO messages (conversation_key, role, text, status, card_json) VALUES (?, ?, ?, ?, ?)",
+            (key, role, text, status, card_json),
         )

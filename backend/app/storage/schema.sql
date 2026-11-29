@@ -16,7 +16,8 @@ CREATE TABLE IF NOT EXISTS context_starts (
     after_turn_id    INTEGER NOT NULL
 );
 
--- One row per message shown to the user; the model never reads it. card_json is reserved, not written yet.
+-- One row per message shown to the user; the model never reads it.
+-- card_json is the cards shown under an assistant message, as a JSON list, or NULL when it has none.
 CREATE TABLE IF NOT EXISTS messages (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
     conversation_key TEXT    NOT NULL,

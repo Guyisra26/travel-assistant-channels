@@ -7,8 +7,9 @@ ever reach its own conversation.
 
 The chat endpoint speaks AG-UI, the event protocol the React client reads. The
 turn itself is run by Runner.run_turn, like in every channel; this module only
-translates what the runner reports (tool calls, then the reply) into AG-UI
-events.
+translates what the runner reports (tool calls, the cards their results make,
+then the reply) into AG-UI events. A card is a CUSTOM event named "card"; the
+same card is on the assistant message that /api/history returns.
 
 Every handler is `async def`, so all database access happens on the event
 loop's one thread and never interleaves with a running turn's writes.
@@ -16,6 +17,7 @@ loop's one thread and never interleaves with a running turn's writes.
 
 import asyncio
 import json
+import logging
 import secrets
 import uuid
 from dataclasses import asdict
@@ -23,6 +25,7 @@ from typing import Annotated
 
 from ag_ui.core import (
     BaseEvent,
+    CustomEvent,
     RunAgentInput,
     RunErrorEvent,
     RunFinishedEvent,
@@ -38,9 +41,11 @@ from ag_ui.encoder import EventEncoder
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 
-from app.assistant.runner import Reply, Runner
+from app.assistant.runner import APOLOGY, CardReady, Reply, Runner, ToolCalled
 from app.config import Settings
 from app.storage.conversations import Conversations
+
+log = logging.getLogger(__name__)
 
 MAX_TEXT_CHARS = 4000
 COOKIE_NAME = "uid"
@@ -106,17 +111,22 @@ def create_app(runner: Runner, conversations: Conversations, settings: Settings)
         queue: asyncio.Queue[BaseEvent | None] = asyncio.Queue()
         queue.put_nowait(RunStartedEvent(thread_id=run.thread_id, run_id=run.run_id))
 
-        def on_tool(name: str, args: dict) -> None:
-            tool_call_id = str(uuid.uuid4())
-            queue.put_nowait(ToolCallStartEvent(tool_call_id=tool_call_id, tool_call_name=name))
-            queue.put_nowait(ToolCallArgsEvent(tool_call_id=tool_call_id, delta=json.dumps(args)))
-            queue.put_nowait(ToolCallEndEvent(tool_call_id=tool_call_id))
+        def on_event(event: ToolCalled | CardReady) -> None:
+            if isinstance(event, ToolCalled):
+                queue.put_nowait(ToolCallStartEvent(tool_call_id=event.id, tool_call_name=event.name))
+                queue.put_nowait(ToolCallArgsEvent(tool_call_id=event.id, delta=json.dumps(event.args)))
+                queue.put_nowait(ToolCallEndEvent(tool_call_id=event.id))
+            elif isinstance(event, CardReady):
+                queue.put_nowait(CustomEvent(name="card", value=event.card))
 
         async def turn() -> None:
             try:
-                reply = await runner.run_turn(key, text, on_tool)
+                reply = await runner.run_turn(key, text, on_event)
                 for event in _closing_events(run, reply):
                     queue.put_nowait(event)
+            except Exception:  # noqa: BLE001 - the browser must always learn that the turn is over
+                log.exception("turn_crashed conversation=%s", key)
+                queue.put_nowait(RunErrorEvent(message=APOLOGY))
             finally:
                 queue.put_nowait(None)  # tells the stream the turn is over
 

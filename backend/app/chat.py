@@ -14,13 +14,16 @@ import sys
 
 from dotenv import load_dotenv
 
+from app.assistant.runner import CardReady, ToolCalled
 from app.bootstrap import build
 from app.config import load_settings
 
 
-def _print_tool(name: str, args: dict) -> None:
-    rendered = ", ".join(f"{key}={value!r}" for key, value in args.items())
-    print(f"      [tool] {name}({rendered})")
+def _print_tool(event: ToolCalled | CardReady) -> None:
+    """Show each tool call. A terminal shows no cards: the reply's text is all it prints."""
+    if isinstance(event, ToolCalled):
+        rendered = ", ".join(f"{key}={value!r}" for key, value in event.args.items())
+        print(f"      [tool] {event.name}({rendered})")
 
 
 async def main() -> int:

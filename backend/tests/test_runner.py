@@ -1,10 +1,11 @@
 import asyncio
 from datetime import date
 
-from pydantic_ai.messages import ToolCallPart
+import pytest
+from pydantic_ai.messages import ModelResponse, ToolCallPart
 
 from app.assistant.agent import build_agent
-from app.assistant.runner import APOLOGY, Reply, Runner
+from app.assistant.runner import APOLOGY, CardReady, Reply, Runner, ToolCalled
 from app.services.catalog import Catalog
 from app.services.providers.fallback import FallbackProvider
 from app.storage.conversations import Conversations
@@ -12,6 +13,22 @@ from app.storage.db import connect
 from tests.fakes import broken_model, scripted
 
 HOTEL_ARGS = {"city": "Berlin", "check_in": "2026-12-07", "check_out": "2026-12-09"}
+FLIGHT_ARGS = {"origin": "Tel Aviv", "destination": "Berlin", "day": "2026-12-07"}
+ATLANTIS = {**HOTEL_ARGS, "city": "Atlantis"}
+
+
+def flight_picks() -> list[dict]:
+    """What search_flights returns for FLIGHT_ARGS: the catalog's own picks, dumped as the tool dumps them."""
+    picks = Catalog(FallbackProvider()).flights("Tel Aviv", "Berlin", date(2026, 12, 7))
+    assert picks  # otherwise comparing with them proves nothing
+    return [pick.model_dump(mode="json") for pick in picks]
+
+
+def hotel_picks() -> list[dict]:
+    """What search_hotels returns for HOTEL_ARGS."""
+    picks = Catalog(FallbackProvider()).hotels("Berlin", date(2026, 12, 7), date(2026, 12, 9))
+    assert picks
+    return [pick.model_dump(mode="json") for pick in picks]
 
 
 def make_runner(tmp_path, model) -> Runner:
@@ -31,9 +48,65 @@ def stored(tmp_path) -> Conversations:
 async def test_turn_reports_the_tool_call_and_returns_the_reply(tmp_path):
     runner = make_runner(tmp_path, scripted(ToolCallPart("search_hotels", HOTEL_ARGS), "done").model)
     seen = []
-    reply = await runner.run_turn("slack:U1", "hotels in Berlin", lambda name, args: seen.append((name, args)))
-    assert seen == [("search_hotels", HOTEL_ARGS)]
-    assert reply == Reply("done", ok=True)
+    reply = await runner.run_turn("slack:U1", "hotels in Berlin", seen.append)
+    card = {"kind": "hotel_picks", "picks": hotel_picks()}
+    assert [type(e) for e in seen] == [ToolCalled, CardReady]
+    called, ready = seen
+    assert (called.name, called.args) == ("search_hotels", HOTEL_ARGS)
+    assert ready == CardReady(tool_call_id=called.id, card=card)
+    assert reply == Reply("done", ok=True, cards=[card])
+
+
+async def test_a_flight_search_returns_a_card_with_the_tools_own_picks(tmp_path):
+    runner = make_runner(tmp_path, scripted(ToolCallPart("search_flights", FLIGHT_ARGS), "Three picks.").model)
+    reply = await runner.run_turn("slack:U1", "flights to Berlin on Dec 7")
+    assert reply.cards == [{"kind": "flight_picks", "picks": flight_picks()}]
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        ToolCallPart("search_hotels", ATLANTIS),  # the tool raises ModelRetry: its message is a string
+        ToolCallPart("search_flights", {**FLIGHT_ARGS, "day": "not a date"}),  # bad arguments: a list of errors
+    ],
+    ids=["unknown location", "invalid arguments"],
+)
+async def test_a_rejected_tool_call_yields_no_card(tmp_path, call):
+    runner = make_runner(tmp_path, scripted(call, "Which one did you mean?").model)
+    seen = []
+    reply = await runner.run_turn("slack:U1", "search", seen.append)
+    assert [(type(e), e.name) for e in seen] == [(ToolCalled, call.tool_name)]  # called, and no CardReady
+    assert reply == Reply("Which one did you mean?", ok=True, cards=[])
+
+
+async def test_two_searches_in_one_turn_yield_two_cards_in_order(tmp_path):
+    script = scripted(ToolCallPart("search_flights", FLIGHT_ARGS), ToolCallPart("search_hotels", HOTEL_ARGS), "Both.")
+    seen = []
+    reply = await make_runner(tmp_path, script.model).run_turn("slack:U1", "flights and a hotel", seen.append)
+    flights, hotels = {"kind": "flight_picks", "picks": flight_picks()}, {"kind": "hotel_picks", "picks": hotel_picks()}
+    assert reply.cards == [flights, hotels]
+    assert [e.card for e in seen if isinstance(e, CardReady)] == [flights, hotels]
+
+
+async def test_tool_called_and_card_ready_carry_the_models_own_tool_call_id(tmp_path):
+    runner = make_runner(tmp_path, scripted(ToolCallPart("search_flights", FLIGHT_ARGS), "Three picks.").model)
+    seen = []
+    await runner.run_turn("slack:U1", "flights to Berlin on Dec 7", seen.append)
+    called, ready = seen
+    # The id pydantic-ai gave the call, as saved in the model's context; not one made up by the runner.
+    [saved_call] = [p for m in stored(tmp_path).context("slack:U1") if isinstance(m, ModelResponse) for p in m.parts
+                    if isinstance(p, ToolCallPart)]
+    assert called.id == ready.tool_call_id == saved_call.tool_call_id
+
+
+async def test_a_failed_turn_returns_no_cards_even_after_a_successful_search(tmp_path):
+    # A search succeeds, then the model keeps sending an unknown city until the tool's retries run out.
+    script = scripted(ToolCallPart("search_flights", FLIGHT_ARGS), ToolCallPart("search_hotels", ATLANTIS))
+    seen = []
+    reply = await make_runner(tmp_path, script.model).run_turn("slack:U1", "flights and a hotel in Atlantis", seen.append)
+    assert any(isinstance(e, CardReady) for e in seen)  # the search did produce a card before the turn failed
+    assert reply == Reply(APOLOGY, ok=False, cards=[])
+    assert [m.cards for m in stored(tmp_path).history("slack:U1")] == [[], []]
 
 
 async def test_follow_up_sees_the_previous_turn_even_after_a_restart(tmp_path):

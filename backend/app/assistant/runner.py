@@ -4,6 +4,11 @@ model's context, run the agent, save the result.
 Every channel (terminal, web, Slack) calls this and nothing else. A channel's
 only jobs are to decide the conversation key and to show the reply.
 
+While a turn runs, the runner reports what happens as it happens: each tool
+call, and each card built from a tool's result. A card's data comes from the
+tool's result, never from the model's text, and the same cards are saved with
+the reply, so a card looks the same live and later from history.
+
 The agent has no memory of its own. What it "remembers" is exactly the context
 this runner loads for the conversation key and hands to it. What the user sees
 is stored separately, so a failed turn can stay on screen without the model
@@ -14,32 +19,53 @@ import asyncio
 import logging
 from collections import defaultdict
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 
-from pydantic_ai import Agent, AgentRunResultEvent, FunctionToolCallEvent
+from pydantic_ai import Agent, AgentRunResultEvent, FunctionToolCallEvent, FunctionToolResultEvent
 
+from app.assistant.cards import card_for
 from app.assistant.deps import Deps
 from app.services.catalog import Catalog
 from app.storage.conversations import Conversations
 
 log = logging.getLogger(__name__)
 
-OnTool = Callable[[str, dict], None]
-
 APOLOGY = "Something went wrong on my side and I could not finish that. Nothing was lost; please try again."
+
+
+@dataclass(frozen=True)
+class ToolCalled:
+    """The model called a tool. `id` is the model's own id for this call."""
+
+    id: str
+    name: str
+    args: dict
+
+
+@dataclass(frozen=True)
+class CardReady:
+    """A tool returned a result that is shown as a card. `tool_call_id` is the id of the call it answers."""
+
+    tool_call_id: str
+    card: dict
+
+
+OnEvent = Callable[[ToolCalled | CardReady], None]
 
 
 @dataclass(frozen=True)
 class Reply:
     """What a turn produced. `ok` is False when `text` is the apology, so a channel
-    can show a failure as a failure instead of as an ordinary answer."""
+    can show a failure as a failure instead of as an ordinary answer. `cards` are
+    the turn's cards in the order they were made; the apology has none."""
 
     text: str
     ok: bool
+    cards: list[dict] = field(default_factory=list)
 
 
-def _ignore_tool(name: str, args: dict) -> None:
+def _ignore(event: ToolCalled | CardReady) -> None:
     pass
 
 
@@ -59,7 +85,7 @@ class Runner:
         # answered one after the other, so the second sees the first's result.
         self._locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
-    async def run_turn(self, key: str, text: str, on_tool: OnTool = _ignore_tool) -> Reply:
+    async def run_turn(self, key: str, text: str, on_event: OnEvent = _ignore) -> Reply:
         """Answer `text` in the conversation `key`. Returns the reply.
 
         `key` identifies both the conversation and the user, e.g. "slack:U123".
@@ -69,17 +95,26 @@ class Runner:
         user gets an apology, which is saved for display with status "error",
         and nothing enters the model's context, so a failed turn leaves no
         half-finished messages for the model to see.
+
+        `on_event` is told of each tool call and each card while the turn runs.
         """
         async with self._locks[key]:
             self._conversations.add_message(key, "user", text)
             deps = Deps(user_id=key, catalog=self._catalog, today=self._today())
             history = self._conversations.context(key)
             try:
-                reply, new_messages = "", []
+                reply, new_messages, cards = "", [], []
                 async with self._agent.run_stream_events(text, message_history=history, deps=deps) as events:
                     async for event in events:
                         if isinstance(event, FunctionToolCallEvent):
-                            on_tool(event.part.tool_name, event.part.args_as_dict())
+                            part = event.part
+                            on_event(ToolCalled(id=part.tool_call_id, name=part.tool_name, args=part.args_as_dict()))
+                        elif isinstance(event, FunctionToolResultEvent) and event.part.outcome == "success":
+                            # Only a result the tool returned: a rejected ("retried") or failed call has no card.
+                            card = card_for(event.part.tool_name, event.part.content)
+                            if card is not None:
+                                cards.append(card)
+                                on_event(CardReady(tool_call_id=event.part.tool_call_id, card=card))
                         elif isinstance(event, AgentRunResultEvent):
                             reply = event.result.output
                             new_messages = event.result.new_messages()
@@ -87,8 +122,8 @@ class Runner:
                 log.exception("turn_failed conversation=%s", key)
                 self._conversations.add_message(key, "assistant", APOLOGY, status="error")
                 return Reply(APOLOGY, ok=False)
-            self._conversations.save_turn(key, new_messages, reply)
-            return Reply(reply, ok=True)
+            self._conversations.save_turn(key, new_messages, reply, cards)
+            return Reply(reply, ok=True, cards=cards)
 
     def start_new_conversation(self, key: str) -> None:
         """The model forgets what was said so far. The history shown to the user is kept."""
