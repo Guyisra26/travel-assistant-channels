@@ -1,3 +1,6 @@
+import sqlite3
+
+import pytest
 from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
 
 from app.storage.conversations import Conversations
@@ -12,17 +15,21 @@ def texts(messages) -> list[str]:
     return [p.content for m in messages for p in m.parts]
 
 
+def shown(display_messages) -> list[tuple[str, str, str]]:
+    return [(m.role, m.text, m.status) for m in display_messages]
+
+
 def test_saved_turns_come_back_in_order(tmp_path):
     store = Conversations(connect(tmp_path / "t.db"))
-    store.append("slack:U1", turn("hi", "hello"))
-    store.append("slack:U1", turn("flights?", "three picks"))
+    store.save_turn("slack:U1", turn("hi", "hello"), "hello")
+    store.save_turn("slack:U1", turn("flights?", "three picks"), "three picks")
     assert texts(store.context("slack:U1")) == ["hi", "hello", "flights?", "three picks"]
 
 
 def test_two_conversations_do_not_see_each_other(tmp_path):
     store = Conversations(connect(tmp_path / "t.db"))
-    store.append("slack:U1", turn("alice secret", "ok"))
-    store.append("web:w-42", turn("bob question", "ok"))
+    store.save_turn("slack:U1", turn("alice secret", "ok"), "ok")
+    store.save_turn("web:w-42", turn("bob question", "ok"), "ok")
     assert texts(store.context("slack:U1")) == ["alice secret", "ok"]
     assert texts(store.context("web:w-42")) == ["bob question", "ok"]
 
@@ -31,24 +38,88 @@ def test_unknown_conversation_is_empty(tmp_path):
     assert Conversations(connect(tmp_path / "t.db")).context("slack:nobody") == []
 
 
-def test_history_survives_a_restart(tmp_path):
-    Conversations(connect(tmp_path / "t.db")).append("slack:U1", turn("hi", "hello"))
+def test_context_survives_a_restart(tmp_path):
+    Conversations(connect(tmp_path / "t.db")).save_turn("slack:U1", turn("hi", "hello"), "hello")
     reopened = Conversations(connect(tmp_path / "t.db"))
     assert texts(reopened.context("slack:U1")) == ["hi", "hello"]
 
 
-def test_new_conversation_clears_the_context_but_keeps_the_transcript(tmp_path):
+def test_new_conversation_clears_the_context_but_history_keeps_everything(tmp_path):
     store = Conversations(connect(tmp_path / "t.db"))
-    store.append("slack:U1", turn("old topic", "ok"))
+    store.add_message("slack:U1", "user", "old topic")
+    store.save_turn("slack:U1", turn("old topic", "ok"), "ok")
     store.start_new_context("slack:U1")
-    store.append("slack:U1", turn("new topic", "ok"))
-    assert texts(store.context("slack:U1")) == ["new topic", "ok"]
-    assert texts(store.transcript("slack:U1")) == ["old topic", "ok", "new topic", "ok"]
+    assert store.context("slack:U1") == []
+    store.add_message("slack:U1", "user", "new topic")
+    store.save_turn("slack:U1", turn("new topic", "sure"), "sure")
+    assert texts(store.context("slack:U1")) == ["new topic", "sure"]
+    assert shown(store.history("slack:U1")) == [
+        ("user", "old topic", "ok"),
+        ("assistant", "ok", "ok"),
+        ("user", "new topic", "ok"),
+        ("assistant", "sure", "ok"),
+    ]
 
 
 def test_starting_a_new_context_does_not_touch_other_conversations(tmp_path):
     store = Conversations(connect(tmp_path / "t.db"))
-    store.append("slack:U1", turn("a", "ok"))
-    store.append("slack:U2", turn("b", "ok"))
+    store.save_turn("slack:U1", turn("a", "ok"), "ok")
+    store.save_turn("slack:U2", turn("b", "ok"), "ok")
     store.start_new_context("slack:U1")
     assert texts(store.context("slack:U2")) == ["b", "ok"]
+
+
+def test_history_comes_back_oldest_first_with_role_text_and_status(tmp_path):
+    store = Conversations(connect(tmp_path / "t.db"))
+    store.add_message("slack:U1", "user", "hotels in Berlin")
+    store.add_message("slack:U1", "assistant", "three picks")
+    store.add_message("slack:U1", "user", "and in Rome?")
+    store.add_message("slack:U1", "assistant", "sorry, that failed", status="error")
+    assert shown(store.history("slack:U1")) == [
+        ("user", "hotels in Berlin", "ok"),
+        ("assistant", "three picks", "ok"),
+        ("user", "and in Rome?", "ok"),
+        ("assistant", "sorry, that failed", "error"),
+    ]
+
+
+def test_history_never_contains_another_conversations_messages(tmp_path):
+    store = Conversations(connect(tmp_path / "t.db"))
+    store.add_message("slack:ALICE", "user", "alice secret plan")
+    store.add_message("web:bob", "user", "bob question")
+    store.save_turn("slack:ALICE", turn("alice secret plan", "noted"), "noted")
+    store.save_turn("web:bob", turn("bob question", "answer"), "answer")
+    assert shown(store.history("slack:ALICE")) == [("user", "alice secret plan", "ok"), ("assistant", "noted", "ok")]
+    assert shown(store.history("web:bob")) == [("user", "bob question", "ok"), ("assistant", "answer", "ok")]
+    assert store.history("slack:nobody") == []
+
+
+def test_history_pages_are_the_newest_first_and_contiguous(tmp_path):
+    store = Conversations(connect(tmp_path / "t.db"))
+    for n in range(5):
+        store.add_message("slack:U1", "user", f"m{n}")
+        store.add_message("slack:OTHER", "user", f"other {n}")  # ids of U1 are not consecutive
+    newest = store.history("slack:U1", limit=2)
+    assert [m.text for m in newest] == ["m3", "m4"]
+    before = store.history("slack:U1", limit=2, before=newest[0].id)
+    assert [m.text for m in before] == ["m1", "m2"]
+    assert [m.text for m in before + newest] == ["m1", "m2", "m3", "m4"]
+    assert [m.text for m in store.history("slack:U1", limit=2, before=before[0].id)] == ["m0"]
+
+
+def test_history_survives_closing_and_reopening_the_database(tmp_path):
+    conn = connect(tmp_path / "t.db")
+    store = Conversations(conn)
+    store.add_message("slack:U1", "user", "hi")
+    store.save_turn("slack:U1", turn("hi", "hello"), "hello")
+    conn.close()
+    reopened = Conversations(connect(tmp_path / "t.db"))
+    assert shown(reopened.history("slack:U1")) == [("user", "hi", "ok"), ("assistant", "hello", "ok")]
+
+
+def test_save_turn_keeps_nothing_when_the_display_message_cannot_be_saved(tmp_path):
+    store = Conversations(connect(tmp_path / "t.db"))
+    with pytest.raises(sqlite3.IntegrityError):
+        store.save_turn("slack:U1", turn("hi", "hello"), None)  # reply is NOT NULL
+    assert store.context("slack:U1") == []
+    assert store.history("slack:U1") == []

@@ -39,13 +39,16 @@ async def main() -> int:
         return 1
 
     settings = load_settings()
-    runner = Runner(
-        agent=build_agent(),
-        conversations=Conversations(connect(settings.database_path)),
-        catalog=Catalog(FallbackProvider()),
-    )
+    conversations = Conversations(connect(settings.database_path))
+    runner = Runner(agent=build_agent(), conversations=conversations, catalog=Catalog(FallbackProvider()))
     key = f"terminal:{args.user}"
     print(f'Travel assistant, talking as "{args.user}". Type "new" for a new conversation, "exit" to quit.')
+    earlier = conversations.history(key, limit=6)
+    if earlier:
+        print("      (earlier in this conversation)")
+        for message in earlier:
+            print(f"{'You' if message.role == 'user' else 'Ava'}:  {message.text}")
+        print()
     while True:
         try:
             text = input("You:  ").strip()

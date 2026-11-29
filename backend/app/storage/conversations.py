@@ -1,32 +1,68 @@
 """Conversation history, per conversation key. SQL only; no model, no channel.
 
-Two views of the same rows:
-- transcript: everything ever said, for showing to the user.
-- context: what is sent to the model, which starts after the last "new conversation".
+Two tables, because what the model is shown and what the user is shown differ:
+- turns: what the model is shown. One row per successful turn, in the model
+  library's message format. `context` reads it, starting after the last
+  "new conversation".
+- messages: what the user is shown. One row per message on screen, including a
+  failed turn's message and its apology. `history` reads it, all of it, in pages.
 
 Every query filters by conversation_key. That filter is what keeps one user's
 conversation invisible to another.
 """
 
 import sqlite3
+from dataclasses import dataclass
 
 from pydantic_ai import ModelMessagesTypeAdapter
 from pydantic_ai.messages import ModelMessage
+
+
+@dataclass(frozen=True)
+class DisplayMessage:
+    id: int
+    role: str  # "user" or "assistant"
+    text: str
+    status: str  # "ok" or "error"
+    created_at: str
 
 
 class Conversations:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self._conn = conn
 
-    def append(self, key: str, messages: list[ModelMessage]) -> None:
-        """Save one turn's messages."""
-        payload = ModelMessagesTypeAdapter.dump_json(messages).decode()
+    def add_message(self, key: str, role: str, text: str, status: str = "ok") -> None:
+        """Save one message to show the user."""
+        with self._conn:
+            self._insert_message(key, role, text, status)
+
+    def save_turn(self, key: str, model_messages: list[ModelMessage], reply: str) -> None:
+        """Save a finished turn: what the model said and did, and the reply to show.
+
+        Both rows are written in one transaction, so either both are kept or neither is.
+        """
+        payload = ModelMessagesTypeAdapter.dump_json(model_messages).decode()
         with self._conn:  # one transaction
             self._conn.execute("INSERT INTO turns (conversation_key, messages_json) VALUES (?, ?)", (key, payload))
+            self._insert_message(key, "assistant", reply, "ok")
 
-    def transcript(self, key: str) -> list[ModelMessage]:
-        """Everything ever said in this conversation."""
-        return self._load(key, after_turn_id=0)
+    def history(self, key: str, limit: int = 30, before: int | None = None) -> list[DisplayMessage]:
+        """The newest `limit` messages shown in this conversation, oldest first.
+
+        `before` is a message id: pass the oldest id of one page to get the page before it.
+        """
+        rows = self._conn.execute(
+            """
+            SELECT id, role, text, status, created_at FROM messages
+            WHERE conversation_key = ? AND (? IS NULL OR id < ?)
+            ORDER BY id DESC LIMIT ?
+            """,
+            (key, before, before, limit),
+        ).fetchall()
+        return [
+            DisplayMessage(id=r["id"], role=r["role"], text=r["text"], status=r["status"], created_at=r["created_at"])
+            for r in reversed(rows)
+        ]
 
     def context(self, key: str) -> list[ModelMessage]:
         """What the model should be shown: the turns since the last "new conversation"."""
@@ -36,7 +72,7 @@ class Conversations:
         return self._load(key, after_turn_id=row["after_turn_id"] if row else 0)
 
     def start_new_context(self, key: str) -> None:
-        """Make the model forget what was said so far. The transcript is kept."""
+        """Make the model forget what was said so far. The history shown to the user is kept."""
         with self._conn:
             self._conn.execute(
                 """
@@ -53,3 +89,9 @@ class Conversations:
             (key, after_turn_id),
         ).fetchall()
         return [message for row in rows for message in ModelMessagesTypeAdapter.validate_json(row["messages_json"])]
+
+    def _insert_message(self, key: str, role: str, text: str, status: str) -> None:
+        self._conn.execute(
+            "INSERT INTO messages (conversation_key, role, text, status) VALUES (?, ?, ?, ?)",
+            (key, role, text, status),
+        )

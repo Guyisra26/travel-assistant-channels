@@ -15,3 +15,16 @@ CREATE TABLE IF NOT EXISTS context_starts (
     conversation_key TEXT    PRIMARY KEY,
     after_turn_id    INTEGER NOT NULL
 );
+
+-- One row per message shown to the user; the model never reads it. card_json is reserved, not written yet.
+CREATE TABLE IF NOT EXISTS messages (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_key TEXT    NOT NULL,
+    role             TEXT    NOT NULL CHECK (role IN ('user', 'assistant')),
+    text             TEXT    NOT NULL,
+    card_json        TEXT,
+    status           TEXT    NOT NULL DEFAULT 'ok' CHECK (status IN ('ok', 'error')),
+    created_at       TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE INDEX IF NOT EXISTS messages_by_conversation ON messages (conversation_key, id);

@@ -1,10 +1,13 @@
-"""Run one turn of one conversation: load its history, run the agent, save the result.
+"""Run one turn of one conversation: save the user's message for display, load the
+model's context, run the agent, save the result.
 
 Every channel (terminal, web, Slack) calls this and nothing else. A channel's
 only jobs are to decide the conversation key and to show the reply.
 
-The agent has no memory of its own. What it "remembers" is exactly the history
-this runner loads for the conversation key and hands to it.
+The agent has no memory of its own. What it "remembers" is exactly the context
+this runner loads for the conversation key and hands to it. What the user sees
+is stored separately, so a failed turn can stay on screen without the model
+ever being shown it.
 """
 
 import asyncio
@@ -52,10 +55,13 @@ class Runner:
         `key` identifies both the conversation and the user, e.g. "slack:U123".
         It comes from the channel, never from the model.
 
-        If anything fails, the user gets an apology and nothing is saved, so a
-        failed turn leaves no half-finished messages in the history.
+        The user's message is always saved for display. If anything fails, the
+        user gets an apology, which is saved for display with status "error",
+        and nothing enters the model's context, so a failed turn leaves no
+        half-finished messages for the model to see.
         """
         async with self._locks[key]:
+            self._conversations.add_message(key, "user", text)
             deps = Deps(user_id=key, catalog=self._catalog, today=self._today())
             history = self._conversations.context(key)
             try:
@@ -69,10 +75,11 @@ class Runner:
                             new_messages = event.result.new_messages()
             except Exception:  # noqa: BLE001 - a channel must always get an answer back
                 log.exception("turn_failed conversation=%s", key)
+                self._conversations.add_message(key, "assistant", APOLOGY, status="error")
                 return APOLOGY
-            self._conversations.append(key, new_messages)
+            self._conversations.save_turn(key, new_messages, reply)
             return reply
 
     def start_new_conversation(self, key: str) -> None:
-        """The model forgets what was said so far. The transcript is kept."""
+        """The model forgets what was said so far. The history shown to the user is kept."""
         self._conversations.start_new_context(key)

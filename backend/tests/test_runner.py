@@ -24,6 +24,22 @@ def make_runner(tmp_path, model) -> Runner:
     )
 
 
+def stored(tmp_path) -> Conversations:
+    """A separate connection to the runner's database, to check what it committed."""
+    return Conversations(connect(tmp_path / "t.db"))
+
+
+def broken_model() -> FunctionModel:
+    def broken(messages, info):
+        raise RuntimeError("provider exploded")
+
+    async def broken_stream(messages, info):
+        raise RuntimeError("provider exploded")
+        yield ""
+
+    return FunctionModel(broken, stream_function=broken_stream)
+
+
 async def test_turn_reports_the_tool_call_and_returns_the_reply(tmp_path):
     runner = make_runner(tmp_path, scripted(ToolCallPart("search_hotels", HOTEL_ARGS), "done").model)
     seen = []
@@ -60,17 +76,29 @@ async def test_new_conversation_makes_the_model_forget(tmp_path):
     assert script.user_texts_seen[1] == ["new topic"]
 
 
-async def test_a_failing_turn_gives_an_apology_and_saves_nothing(tmp_path):
-    def broken(messages, info):
-        raise RuntimeError("provider exploded")
+async def test_a_successful_turn_shows_the_users_text_then_the_reply(tmp_path):
+    await make_runner(tmp_path, scripted("three picks").model).run_turn("slack:U1", "hotels in Berlin")
+    assert [(m.role, m.text, m.status) for m in stored(tmp_path).history("slack:U1")] == [
+        ("user", "hotels in Berlin", "ok"),
+        ("assistant", "three picks", "ok"),
+    ]
 
-    async def broken_stream(messages, info):
-        raise RuntimeError("provider exploded")
-        yield ""
 
+async def test_a_failed_turn_is_shown_with_an_apology_but_kept_out_of_the_context(tmp_path):
+    reply = await make_runner(tmp_path, broken_model()).run_turn("slack:U1", "this one fails")
+    assert reply == APOLOGY
+    store = stored(tmp_path)
+    assert [(m.role, m.text, m.status) for m in store.history("slack:U1")] == [
+        ("user", "this one fails", "ok"),
+        ("assistant", APOLOGY, "error"),
+    ]
+    assert store.context("slack:U1") == []
+
+
+async def test_the_model_never_sees_a_failed_turn(tmp_path):
     good = scripted("first reply", "third reply")
     await make_runner(tmp_path, good.model).run_turn("slack:U1", "hotels in Berlin")
-    reply = await make_runner(tmp_path, FunctionModel(broken, stream_function=broken_stream)).run_turn("slack:U1", "this one fails")
+    reply = await make_runner(tmp_path, broken_model()).run_turn("slack:U1", "this one fails")
     assert reply == APOLOGY
     await make_runner(tmp_path, good.model).run_turn("slack:U1", "and in Rome?")
     assert good.user_texts_seen[1] == ["hotels in Berlin", "and in Rome?"]
