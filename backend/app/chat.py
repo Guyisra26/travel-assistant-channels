@@ -5,6 +5,7 @@ conversation key ("terminal:<user>") and print the reply. The history is in the
 database, so quitting and starting again continues the same conversation.
 
 Commands:  new  = start a new conversation (the model forgets)    exit = quit
+           confirm / cancel = book or drop your newest pending proposal (no model involved)
 """
 
 import argparse
@@ -17,13 +18,29 @@ from dotenv import load_dotenv
 from app.assistant.runner import CardReady, ToolCalled
 from app.bootstrap import build
 from app.config import load_settings
+from app.domain.policy import euros
+from app.services.booking import Booking
+
+NO_PENDING = "There is no pending proposal."
 
 
-def _print_tool(event: ToolCalled | CardReady) -> None:
-    """Show each tool call. A terminal shows no cards: the reply's text is all it prints."""
+def print_event(event: ToolCalled | CardReady) -> None:
+    """Show each tool call, and a proposal as one line. Other cards are not shown: the reply's text says it all."""
     if isinstance(event, ToolCalled):
         rendered = ", ".join(f"{key}={value!r}" for key, value in event.args.items())
         print(f"      [tool] {event.name}({rendered})")
+    elif event.card["kind"] == "trip_proposal":
+        card = event.card
+        print(f"      [proposal] total {euros(card['total_cents'])}, policy {card['policy']['level']}: type confirm to book")
+
+
+def decide(booking: Booking, key: str, command: str) -> str:
+    """Confirm or cancel this user's newest pending proposal. Returns the sentence to print."""
+    proposal_id = booking.newest_pending(key)
+    if proposal_id is None:
+        return NO_PENDING
+    outcome = booking.confirm(key, proposal_id) if command == "confirm" else booking.cancel(key, proposal_id)
+    return outcome.message
 
 
 async def main() -> int:
@@ -36,7 +53,8 @@ async def main() -> int:
         print("ANTHROPIC_API_KEY is not set. Copy .env.example to backend/.env and put your key there.")
         return 1
 
-    runner, conversations = build(load_settings())
+    wired = build(load_settings())
+    runner, conversations = wired.runner, wired.conversations
     key = f"terminal:{args.user}"
     print(f'Travel assistant, talking as "{args.user}". Type "new" for a new conversation, "exit" to quit.')
     earlier = conversations.history(key, limit=6)
@@ -56,9 +74,12 @@ async def main() -> int:
             runner.start_new_conversation(key)
             print("      (new conversation)\n")
             continue
+        if text.lower() in {"confirm", "cancel"}:
+            print(f"Ava:  {decide(wired.booking, key, text.lower())}\n")
+            continue
         if not text:
             continue
-        reply = await runner.run_turn(key, text, _print_tool)
+        reply = await runner.run_turn(key, text, print_event)
         print(f"Ava:  {reply.text}\n")
     return 0
 

@@ -6,8 +6,11 @@ from pydantic_ai.messages import ModelResponse, ToolCallPart
 
 from app.assistant.agent import build_agent
 from app.assistant.runner import APOLOGY, CardReady, Reply, Runner, ToolCalled
+from app.domain.policy import check_flight, check_hotel
+from app.services.booking import Booking
 from app.services.catalog import Catalog
 from app.services.providers.fallback import FallbackProvider
+from app.storage.bookings import Bookings
 from app.storage.conversations import Conversations
 from app.storage.db import connect
 from tests.fakes import broken_model, scripted
@@ -21,14 +24,14 @@ def flight_picks() -> list[dict]:
     """What search_flights returns for FLIGHT_ARGS: the catalog's own picks, dumped as the tool dumps them."""
     picks = Catalog(FallbackProvider()).flights("Tel Aviv", "Berlin", date(2026, 12, 7))
     assert picks  # otherwise comparing with them proves nothing
-    return [pick.model_dump(mode="json") for pick in picks]
+    return [{**pick.model_dump(mode="json"), "policy": check_flight(pick.offer).model_dump()} for pick in picks]
 
 
 def hotel_picks() -> list[dict]:
     """What search_hotels returns for HOTEL_ARGS."""
     picks = Catalog(FallbackProvider()).hotels("Berlin", date(2026, 12, 7), date(2026, 12, 9))
     assert picks
-    return [pick.model_dump(mode="json") for pick in picks]
+    return [{**pick.model_dump(mode="json"), "policy": check_hotel(pick.offer).model_dump()} for pick in picks]
 
 
 def make_runner(tmp_path, model) -> Runner:
@@ -36,8 +39,14 @@ def make_runner(tmp_path, model) -> Runner:
         agent=build_agent(model),
         conversations=Conversations(connect(tmp_path / "t.db")),
         catalog=Catalog(FallbackProvider()),
+        booking=booking_of(tmp_path),
         today=lambda: date(2026, 11, 29),
     )
+
+
+def booking_of(tmp_path) -> Booking:
+    """The booking service over the runner's database, on its own connection."""
+    return Booking(Bookings(connect(tmp_path / "t.db")))
 
 
 def stored(tmp_path) -> Conversations:
@@ -181,3 +190,67 @@ async def test_two_messages_sent_at_once_are_answered_one_after_the_other(tmp_pa
     )
     # The second turn waited for the first, so it was shown the first turn's message too.
     assert script.user_texts_seen == [["first message"], ["first message", "second message"]]
+
+
+def in_policy_hotel_id() -> str:
+    """The id of a hotel pick that HOTEL_ARGS returns and the policy allows."""
+    return next(p["offer"]["id"] for p in hotel_picks() if p["policy"]["level"] == "ok")
+
+
+async def test_a_proposal_built_from_a_search_yields_a_trip_proposal_card_and_books_nothing(tmp_path):
+    hotel_id = in_policy_hotel_id()
+    script = scripted(
+        ToolCallPart("search_hotels", HOTEL_ARGS),
+        ToolCallPart("propose_trip", {"hotel_offer_id": hotel_id}),
+        "Proposed. Please confirm.",
+    )
+    seen = []
+    reply = await make_runner(tmp_path, script.model).run_turn("slack:U1", "book the best hotel", seen.append)
+    assert [c["kind"] for c in reply.cards] == ["hotel_picks", "trip_proposal"]
+    proposal = reply.cards[1]
+    assert (proposal["status"], proposal["hotel"]["id"]) == ("pending", hotel_id)
+    assert proposal in [e.card for e in seen if isinstance(e, CardReady)]
+    assert stored(tmp_path).history("slack:U1")[-1].cards == reply.cards
+    # Rule 2: a pending proposal, and no trip or expense.
+    store = Bookings(connect(tmp_path / "t.db"))
+    assert store.proposal("slack:U1", proposal["proposal_id"])["status"] == "pending"
+    assert store.trips("slack:U1") == [] and store.expenses("slack:U1") == []
+
+
+async def test_the_proposal_belongs_to_the_conversation_key_and_the_model_cannot_choose_another(tmp_path):
+    hotel_id = in_policy_hotel_id()
+    script = scripted(
+        ToolCallPart("search_hotels", HOTEL_ARGS),
+        ToolCallPart("propose_trip", {"hotel_offer_id": hotel_id, "user_id": "slack:EVE"}),  # not a parameter: rejected
+        ToolCallPart("propose_trip", {"hotel_offer_id": hotel_id}),
+        "Proposed.",
+    )
+    reply = await make_runner(tmp_path, script.model).run_turn("slack:U1", "book it")
+    [proposal] = [c for c in reply.cards if c["kind"] == "trip_proposal"]
+    booking = booking_of(tmp_path)
+    assert booking.card("slack:U1", proposal["proposal_id"]) == proposal
+    assert booking.card("slack:EVE", proposal["proposal_id"]) is None
+    assert booking.state_for("slack:EVE") == ""
+    # An offer shown to U1 cannot be proposed in another conversation either.
+    other = scripted(ToolCallPart("propose_trip", {"hotel_offer_id": hotel_id}), "Let me search first.")
+    reply = await make_runner(tmp_path, other.model).run_turn("slack:EVE", "book it")
+    assert reply == Reply("Let me search first.", ok=True, cards=[])
+
+
+async def test_after_a_confirm_the_next_turn_tells_the_model_the_current_state(tmp_path):
+    script = scripted(
+        ToolCallPart("search_hotels", HOTEL_ARGS),
+        ToolCallPart("propose_trip", {"hotel_offer_id": in_policy_hotel_id()}),
+        "Proposed.",
+        "Your trip is booked.",
+    )
+    runner = make_runner(tmp_path, script.model)
+    reply = await runner.run_turn("slack:U1", "book the hotel")
+    [proposal] = [c for c in reply.cards if c["kind"] == "trip_proposal"]
+    assert "Current state" not in (script.instructions_seen[0] or "")
+    assert proposal["proposal_id"] in script.instructions_seen[-1]  # pending, by the end of the first turn
+    trip = booking_of(tmp_path).confirm("slack:U1", proposal["proposal_id"]).trip
+    await runner.run_turn("slack:U1", "is it booked?")
+    last = script.instructions_seen[-1]
+    assert "Current state (from the system, always trust this over the conversation):" in last
+    assert f"Trip {trip.id}" in last and trip.confirmation_code in last and "Status: booked" in last

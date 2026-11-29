@@ -22,7 +22,7 @@ def build_agent(model: Model | str | None = None) -> Agent[Deps, str]:
         model or load_settings().model_id,
         deps_type=Deps,
         instructions=_INSTRUCTIONS,
-        tools=[tools.search_flights, tools.search_hotels],
+        tools=[tools.search_flights, tools.search_hotels, tools.propose_trip],
         # How many times in a row a tool may reject the model's input before the turn fails.
         retries=3,
     )
@@ -31,5 +31,11 @@ def build_agent(model: Model | str | None = None) -> Agent[Deps, str]:
     def todays_date(ctx: RunContext[Deps]) -> str:
         # The model does not know what day it is. Without this, "next Monday" is a guess.
         return f"Today's date is {ctx.deps.today.isoformat()} ({ctx.deps.today:%A})."
+
+    @agent.instructions
+    def current_state(ctx: RunContext[Deps]) -> str:
+        # Read from the database on every request: what is booked is decided by confirm, not by the conversation.
+        state = ctx.deps.booking.state_for(ctx.deps.user_id)
+        return f"Current state (from the system, always trust this over the conversation):\n{state}" if state else ""
 
     return agent

@@ -4,15 +4,21 @@ from pydantic_ai.messages import RetryPromptPart, ToolCallPart, ToolReturnPart
 
 from app.assistant.agent import build_agent
 from app.assistant.deps import Deps
+from app.domain.models import FlightOffer, HotelOffer
+from app.domain.policy import check_flight, check_hotel
+from app.services.booking import Booking
 from app.services.catalog import Catalog
 from app.services.providers.fallback import FallbackProvider
+from app.storage.bookings import Bookings
+from app.storage.db import connect
 from tests.fakes import scripted
 
 TODAY = date(2026, 11, 29)
 
 
-def deps() -> Deps:
-    return Deps(user_id="u1", catalog=Catalog(FallbackProvider()), today=TODAY)
+def deps(booking: Booking | None = None) -> Deps:
+    booking = booking or Booking(Bookings(connect(":memory:")))
+    return Deps(user_id="u1", catalog=Catalog(FallbackProvider()), booking=booking, today=TODAY)
 
 
 def tool_returns(result) -> list[ToolReturnPart]:
@@ -34,10 +40,19 @@ def retry_prompts(result) -> list[str]:
 HOTELS_BERLIN = ToolCallPart("search_hotels", {"city": "Berlin", "check_in": "2026-12-07", "check_out": "2026-12-09"})
 
 
-async def test_agent_exposes_exactly_two_tools():
+async def test_agent_exposes_exactly_three_tools_and_none_executes():
     script = scripted("hello")
     await build_agent(script.model).run("hi", deps=deps())
-    assert script.tool_names_seen == {"search_flights", "search_hotels"}
+    assert script.tool_names_seen == {"search_flights", "search_hotels", "propose_trip"}
+
+
+async def test_propose_trip_takes_offer_ids_and_a_reason_and_no_user():
+    script = scripted("hello")
+    await build_agent(script.model).run("hi", deps=deps())
+    schema = script.tool_schemas_seen["propose_trip"]
+    assert set(schema["properties"]) == {"flight_offer_id", "return_flight_offer_id", "hotel_offer_id", "business_reason"}
+    assert schema.get("additionalProperties") is False
+    assert "does not book" in script.tool_descriptions_seen["propose_trip"]
 
 
 async def test_model_is_told_todays_date():
@@ -61,6 +76,67 @@ async def test_model_calls_search_flights_and_gets_picks():
     result = await build_agent(scripted(call, "done").model).run("flights", deps=deps())
     returned = tool_returns(result)[0].content
     assert len(returned) == 3 and returned[0]["offer"]["destination"] == "BER"
+
+
+async def test_each_pick_carries_the_policy_code_decided():
+    flights = ToolCallPart("search_flights", {"origin": "Tel Aviv", "destination": "Berlin", "day": "2026-12-07"})
+    result = await build_agent(scripted(flights, HOTELS_BERLIN, "done").model).run("flights and hotels", deps=deps())
+    flight_picks, hotel_picks = (r.content for r in tool_returns(result))
+    for pick in flight_picks:
+        assert set(pick) == {"label", "reason", "offer", "policy"}
+        assert pick["policy"] == check_flight(FlightOffer.model_validate(pick["offer"])).model_dump()
+    for pick in hotel_picks:
+        assert pick["policy"] == check_hotel(HotelOffer.model_validate(pick["offer"])).model_dump()
+    # The Berlin picks include one above the nightly cap, so a soft result is really there.
+    assert {p["policy"]["level"] for p in hotel_picks} == {"ok", "soft"}
+    soft = next(p["policy"] for p in hotel_picks if p["policy"]["level"] == "soft")
+    assert soft["rule"] == "hotel_nightly_cap" and "€200" in soft["message"]
+
+
+async def test_searched_offers_can_be_proposed_and_nothing_is_booked():
+    booking = Booking(Bookings(connect(":memory:")))
+    script = scripted(HOTELS_BERLIN, "searched")
+    await build_agent(script.model).run("hotels", deps=deps(booking))
+    [hotel_id] = [p.offer.id for p in Catalog(FallbackProvider()).hotels("Berlin", date(2026, 12, 7), date(2026, 12, 9))
+                  if p.label == "best_overall"]
+    propose = ToolCallPart("propose_trip", {"hotel_offer_id": hotel_id})
+    result = await build_agent(scripted(propose, "Please confirm.").model).run("book it", deps=deps(booking))
+    returned = tool_returns(result)[0].content
+    assert returned["status"] == "proposed"
+    card = returned["proposal"]
+    assert (card["kind"], card["status"], card["hotel"]["id"]) == ("trip_proposal", "pending", hotel_id)
+    assert booking.state_for("u1").startswith("Pending proposals")  # a proposal, and no trip
+
+
+async def test_an_out_of_policy_proposal_asks_for_a_reason_or_is_blocked():
+    booking = Booking(Bookings(connect(":memory:")))
+    pricey = HotelOffer(id="H-PRICEY", name="Grand", city="Berlin", check_in=date(2026, 12, 7), check_out=date(2026, 12, 8),
+                        nightly_cents=30_000, total_cents=30_000, currency="EUR", rating=4.8, distance_to_center_km=0.2,
+                        lat=None, lng=None, source="fallback")
+    business = FlightOffer(id="F-BIZ", origin="TLV", destination="BER", depart_at="2026-12-07T08:00:00",
+                           arrive_at="2026-12-07T12:00:00", airline="El Al", flight_number="LY 1", stops=0,
+                           cabin="business", price_cents=90_000, currency="EUR", source="fallback")
+    booking.remember_offers("u1", [pricey, business])
+    calls = (ToolCallPart("propose_trip", {"hotel_offer_id": "H-PRICEY"}),
+             ToolCallPart("propose_trip", {"flight_offer_id": "F-BIZ", "business_reason": "I like legroom"}))
+    result = await build_agent(scripted(*calls, "done").model).run("book", deps=deps(booking))
+    needs_reason, blocked = (r.content for r in tool_returns(result))
+    assert needs_reason == {
+        "status": "needs_reason",
+        "violations": [{"rule": "hotel_nightly_cap", "message": "Hotels are capped at €200 a night; this one is €300 a night."}],
+        "next": "Ask the user for a business reason, then call propose_trip again with business_reason.",
+    }
+    assert blocked["status"] == "blocked"
+    assert [v["rule"] for v in blocked["violations"]] == ["economy_only"]  # hard wins over the price cap
+    assert blocked["next"] == "Tell the user which rule blocks this and offer an in-policy alternative."
+    assert booking.state_for("u1") == ""
+
+
+async def test_an_offer_id_never_shown_is_sent_back_to_the_model():
+    propose = ToolCallPart("propose_trip", {"flight_offer_id": "FL-INVENTED"})
+    result = await build_agent(scripted(propose, "Let me search first.").model).run("book", deps=deps())
+    assert "Search again and use an id from the results." in retry_prompts(result)[0]
+    assert result.output == "Let me search first."
 
 
 async def test_unknown_city_is_sent_back_to_the_model_not_raised():

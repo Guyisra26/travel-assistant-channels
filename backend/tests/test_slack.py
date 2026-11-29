@@ -11,8 +11,10 @@ from app.assistant.runner import APOLOGY, Runner
 from app.channels.slack import NEW_CONVERSATION_DONE, TOO_LONG, WORKING, SlackChannel
 from app.channels.slack_blocks import blocks_for_reply
 from app.channels.web import MAX_TEXT_CHARS
+from app.services.booking import Booking
 from app.services.catalog import Catalog
 from app.services.providers.fallback import FallbackProvider
+from app.storage.bookings import Bookings
 from app.storage.conversations import Conversations
 from app.storage.db import connect
 from tests.fakes import broken_model, scripted
@@ -52,6 +54,7 @@ def make_channel(tmp_path, model) -> SlackChannel:
         agent=build_agent(model),
         conversations=Conversations(connect(tmp_path / "slack.db")),
         catalog=Catalog(FallbackProvider()),
+        booking=Booking(Bookings(connect(tmp_path / "slack.db"))),
         today=lambda: date(2026, 11, 29),
     )
     return SlackChannel(runner)

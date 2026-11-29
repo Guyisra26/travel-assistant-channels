@@ -5,6 +5,10 @@ show the reply. The key is "web:<uid>", where uid comes from a cookie this
 server issues. It never comes from the request body, so a browser can only
 ever reach its own conversation.
 
+A trip proposal is confirmed or cancelled by its own endpoint, by code alone:
+no model is called. The proposal must be this browser's; anyone else's id is
+answered exactly like an unknown one (404).
+
 The chat endpoint speaks AG-UI, the event protocol the React client reads. The
 turn itself is run by Runner.run_turn, like in every channel; this module only
 translates what the runner reports (tool calls, the cards their results make,
@@ -39,10 +43,12 @@ from ag_ui.core import (
 )
 from ag_ui.encoder import EventEncoder
 from fastapi import FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
+from app.assistant.cards import refresh
 from app.assistant.runner import APOLOGY, CardReady, Reply, Runner, ToolCalled
 from app.config import Settings
+from app.services.booking import Booking
 from app.storage.conversations import Conversations
 
 log = logging.getLogger(__name__)
@@ -52,7 +58,7 @@ COOKIE_NAME = "uid"
 COOKIE_MAX_AGE = 365 * 24 * 60 * 60  # one year, in seconds
 
 
-def create_app(runner: Runner, conversations: Conversations, settings: Settings) -> FastAPI:
+def create_app(runner: Runner, conversations: Conversations, booking: Booking, settings: Settings) -> FastAPI:
     app = FastAPI()
     # Turns still running. Holding each task here until it is done means a turn
     # finishes and is saved even after its browser has gone away.
@@ -91,13 +97,41 @@ def create_app(runner: Runner, conversations: Conversations, settings: Settings)
         limit: Annotated[int, Query(ge=1, le=100)] = 30,
         before: Annotated[int | None, Query(ge=1)] = None,
     ) -> dict:
-        """One page of what this browser's conversation showed, oldest first."""
+        """One page of what this browser's conversation showed, oldest first. A proposal card shows its status now."""
+        key = _key(request)
         # Ask for one row more than the page holds: if it comes back, there is an older page.
-        messages = conversations.history(_key(request), limit=limit + 1, before=before)
+        messages = conversations.history(key, limit=limit + 1, before=before)
         has_more = len(messages) > limit
         if has_more:
             messages = messages[1:]  # oldest first, so the extra row is the first one
-        return {"messages": [asdict(m) for m in messages], "has_more": has_more}
+        return {
+            "messages": [{**asdict(m), "cards": refresh(m.cards, booking, key)} for m in messages],
+            "has_more": has_more,
+        }
+
+    @app.post("/api/proposals/{proposal_id}/confirm")
+    async def confirm(request: Request, proposal_id: str) -> JSONResponse:
+        """Book this browser's proposal. Confirming again changes nothing and returns the same card."""
+        key = _key(request)
+        outcome = booking.confirm(key, proposal_id)
+        return _decided(key, proposal_id, outcome.status, outcome.message, first_time=outcome.status == "confirmed")
+
+    @app.post("/api/proposals/{proposal_id}/cancel")
+    async def cancel(request: Request, proposal_id: str) -> JSONResponse:
+        """Cancel this browser's pending proposal. Cancelling again changes nothing."""
+        key = _key(request)
+        outcome = booking.cancel(key, proposal_id)
+        return _decided(key, proposal_id, outcome.status, outcome.message, first_time=outcome.status == "cancelled")
+
+    def _decided(key: str, proposal_id: str, status: str, message: str, first_time: bool) -> JSONResponse:
+        """The response to a confirm or cancel. Only the first one saves a message to the conversation."""
+        if status == "not_found":
+            raise HTTPException(404, detail=message)
+        card = booking.card(key, proposal_id)
+        if status == "not_pending":
+            return JSONResponse({"detail": message, "card": card}, status_code=409)
+        saved = conversations.add_message(key, "assistant", message) if first_time else None
+        return JSONResponse({"card": card, "message": asdict(saved) if saved else None})
 
     @app.post("/api/conversation/new", status_code=204)
     async def new_conversation(request: Request) -> Response:

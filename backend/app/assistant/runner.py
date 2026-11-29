@@ -26,6 +26,7 @@ from pydantic_ai import Agent, AgentRunResultEvent, FunctionToolCallEvent, Funct
 
 from app.assistant.cards import card_for
 from app.assistant.deps import Deps
+from app.services.booking import Booking
 from app.services.catalog import Catalog
 from app.storage.conversations import Conversations
 
@@ -75,11 +76,13 @@ class Runner:
         agent: Agent[Deps, str],
         conversations: Conversations,
         catalog: Catalog,
+        booking: Booking,
         today: Callable[[], date] = date.today,
     ) -> None:
         self._agent = agent
         self._conversations = conversations
         self._catalog = catalog
+        self._booking = booking
         self._today = today
         # One lock per conversation: two messages in the same conversation are
         # answered one after the other, so the second sees the first's result.
@@ -100,7 +103,7 @@ class Runner:
         """
         async with self._locks[key]:
             self._conversations.add_message(key, "user", text)
-            deps = Deps(user_id=key, catalog=self._catalog, today=self._today())
+            deps = Deps(user_id=key, catalog=self._catalog, booking=self._booking, today=self._today())
             history = self._conversations.context(key)
             try:
                 reply, new_messages, cards = "", [], []

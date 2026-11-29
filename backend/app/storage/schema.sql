@@ -29,3 +29,61 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 
 CREATE INDEX IF NOT EXISTS messages_by_conversation ON messages (conversation_key, id);
+
+-- Every offer a search showed a user, so a later proposal can snapshot it by id.
+-- An id is only usable by the user it was shown to.
+CREATE TABLE IF NOT EXISTS offers_seen (
+    user_id    TEXT NOT NULL,
+    offer_id   TEXT NOT NULL,
+    kind       TEXT NOT NULL CHECK (kind IN ('flight', 'hotel')),
+    offer_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, offer_id)
+);
+
+-- What the model proposed; only the user's confirm turns it into a trip.
+-- Times are UTC ISO strings of one fixed format, so they compare as text.
+-- "Expired" is not a status: it is a pending row past expires_at.
+CREATE TABLE IF NOT EXISTS proposals (
+    id              TEXT    PRIMARY KEY,
+    user_id         TEXT    NOT NULL,
+    kind            TEXT    NOT NULL CHECK (kind IN ('trip')),
+    status          TEXT    NOT NULL CHECK (status IN ('pending', 'confirmed', 'cancelled')),
+    plan_json       TEXT    NOT NULL,
+    total_cents     INTEGER NOT NULL,
+    currency        TEXT    NOT NULL,
+    requires_review INTEGER NOT NULL CHECK (requires_review IN (0, 1)),
+    business_reason TEXT,
+    violations_json TEXT    NOT NULL,
+    created_at      TEXT    NOT NULL,
+    expires_at      TEXT    NOT NULL,
+    decided_at      TEXT,
+    trip_id         INTEGER REFERENCES trips (id)
+);
+
+CREATE INDEX IF NOT EXISTS proposals_by_user ON proposals (user_id, status);
+
+CREATE TABLE IF NOT EXISTS trips (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id           TEXT    NOT NULL,
+    status            TEXT    NOT NULL CHECK (status IN ('booked', 'sent_for_review')),
+    plan_json         TEXT    NOT NULL,
+    total_cents       INTEGER NOT NULL,
+    currency          TEXT    NOT NULL,
+    confirmation_code TEXT    NOT NULL,
+    created_at        TEXT    NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS trips_by_user ON trips (user_id, id);
+
+CREATE TABLE IF NOT EXISTS expenses (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id      TEXT    NOT NULL,
+    trip_id      INTEGER NOT NULL REFERENCES trips (id),
+    description  TEXT    NOT NULL,
+    amount_cents INTEGER NOT NULL,
+    currency     TEXT    NOT NULL,
+    created_at   TEXT    NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS expenses_by_user ON expenses (user_id, id);

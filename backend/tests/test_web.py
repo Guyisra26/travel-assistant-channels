@@ -1,7 +1,7 @@
 import json
 import logging
 import time
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,8 +13,11 @@ from app.assistant.runner import APOLOGY, Runner
 from app.channels.slack import mount_slack
 from app.channels.web import create_app
 from app.config import Settings
+from app.domain.policy import check_hotel
+from app.services.booking import PROPOSAL_TTL, Booking
 from app.services.catalog import Catalog
 from app.services.providers.fallback import FallbackProvider
+from app.storage.bookings import Bookings
 from app.storage.conversations import Conversations
 from app.storage.db import connect
 from tests.fakes import broken_model, scripted
@@ -31,17 +34,33 @@ class CrashingRunner(Runner):
         raise RuntimeError("database is locked")
 
 
-def make_app(tmp_path, model, cookie_secure=False, runner_class=Runner):
+START = datetime(2026, 11, 29, 10, 0, tzinfo=UTC)
+
+
+class Clock:
+    """A clock a test moves by hand."""
+
+    def __init__(self) -> None:
+        self.at = START
+
+    def __call__(self) -> datetime:
+        return self.at
+
+
+def make_app(tmp_path, model, cookie_secure=False, runner_class=Runner, clock=None):
     db = tmp_path / "web.db"
-    conversations = Conversations(connect(db))
+    conn = connect(db)
+    conversations = Conversations(conn)
+    booking = Booking(Bookings(conn), now=clock or Clock())
     runner = runner_class(
         agent=build_agent(model),
         conversations=conversations,
         catalog=Catalog(FallbackProvider()),
+        booking=booking,
         today=lambda: date(2026, 11, 29),
     )
     settings = Settings(model_id="unused", database_path=str(db), cookie_secure=cookie_secure)
-    return create_app(runner, conversations, settings)
+    return create_app(runner, conversations, booking, settings)
 
 
 def stored(tmp_path) -> Conversations:
@@ -263,12 +282,15 @@ SIGNING_SECRET = "test-signing-secret"
 def make_slack_app(tmp_path, script, token="xoxb-test", secret=SIGNING_SECRET):
     """The web app with mount_slack applied, as main.py does it. Returns the app and whether Slack was mounted."""
     conversations = stored(tmp_path)
-    runner = Runner(agent=build_agent(script.model), conversations=conversations, catalog=Catalog(FallbackProvider()))
+    booking = Booking(Bookings(connect(tmp_path / "web.db")))
+    runner = Runner(
+        agent=build_agent(script.model), conversations=conversations, catalog=Catalog(FallbackProvider()), booking=booking
+    )
     settings = Settings(
         model_id="unused", database_path=str(tmp_path / "web.db"), cookie_secure=False,
         slack_bot_token=token, slack_signing_secret=secret,
     )
-    app = create_app(runner, conversations, settings)
+    app = create_app(runner, conversations, booking, settings)
     return app, mount_slack(app, runner, settings)
 
 
@@ -309,3 +331,126 @@ def test_a_correctly_signed_url_verification_gets_its_challenge_back(tmp_path):
     assert response.status_code == 200
     assert response.json() == {"challenge": "c-123"}
     assert "set-cookie" not in response.headers  # Slack is not a browser: no uid cookie
+
+
+# Propose and confirm
+
+IN_POLICY_HOTEL = next(
+    p.offer.id for p in Catalog(FallbackProvider()).hotels("Berlin", date(2026, 12, 7), date(2026, 12, 9))
+    if check_hotel(p.offer).level == "ok"
+)
+
+
+def proposing_model():
+    """A model that searches hotels, then proposes an in-policy one."""
+    return scripted(
+        ToolCallPart("search_hotels", HOTEL_ARGS),
+        ToolCallPart("propose_trip", {"hotel_offer_id": IN_POLICY_HOTEL}),
+        "Please confirm with the button.",
+    ).model
+
+
+def propose(client: TestClient) -> dict:
+    """Chat until the model proposes; returns the proposal card streamed to the browser."""
+    events = sse_events(client.post("/api/chat", json=chat_body("book the best hotel in Berlin")))
+    [card] = [e["value"] for e in events if e["type"] == "CUSTOM" and e["value"]["kind"] == "trip_proposal"]
+    assert card["status"] == "pending"
+    return card
+
+
+def test_confirm_books_the_proposal_and_history_shows_its_new_status(tmp_path):
+    client = TestClient(make_app(tmp_path, proposing_model()))
+    proposal_id = propose(client)["proposal_id"]
+    response = client.post(f"/api/proposals/{proposal_id}/confirm")
+    assert response.status_code == 200
+    body = response.json()
+    card, message = body["card"], body["message"]
+    assert (card["proposal_id"], card["status"]) == (proposal_id, "confirmed")
+    assert message["role"] == "assistant" and message["status"] == "ok"
+    assert message["text"] == (
+        f"Booked. Confirmation {card['confirmation_code']}. Total €174. This is a simulated booking; nothing was purchased."
+    )
+    user, proposed, booked = client.get("/api/history").json()["messages"]
+    assert [c["kind"] for c in proposed["cards"]] == ["hotel_picks", "trip_proposal"]
+    assert proposed["cards"][1] == card  # the earlier message shows the proposal as it is now
+    assert booked == message
+
+
+def test_confirm_twice_books_once_and_saves_the_message_once(tmp_path):
+    client = TestClient(make_app(tmp_path, proposing_model()))
+    proposal_id = propose(client)["proposal_id"]
+    first = client.post(f"/api/proposals/{proposal_id}/confirm").json()
+    second = client.post(f"/api/proposals/{proposal_id}/confirm")
+    assert second.status_code == 200
+    assert second.json() == {"card": first["card"], "message": None}
+    assert [m["text"] for m in client.get("/api/history").json()["messages"]].count(first["message"]["text"]) == 1
+    assert len(Bookings(connect(tmp_path / "web.db")).trips(f"web:{client.cookies['uid']}")) == 1
+
+
+def test_another_browsers_proposal_is_not_found(tmp_path):
+    app = make_app(tmp_path, proposing_model())
+    alice, eve = TestClient(app), TestClient(app)
+    proposal_id = propose(alice)["proposal_id"]
+    eve.get("/api/health")  # eve has her own id
+    for action in ("confirm", "cancel"):
+        stolen, unknown = eve.post(f"/api/proposals/{proposal_id}/{action}"), eve.post(f"/api/proposals/nope/{action}")
+        assert stolen.status_code == unknown.status_code == 404
+        assert stolen.json() == unknown.json()
+    assert texts(eve) == []
+    [_, proposed] = alice.get("/api/history").json()["messages"]
+    assert proposed["cards"][1]["status"] == "pending"
+
+
+def test_cancel_then_confirm_is_a_conflict_with_the_current_card(tmp_path):
+    client = TestClient(make_app(tmp_path, proposing_model()))
+    proposal_id = propose(client)["proposal_id"]
+    cancelled = client.post(f"/api/proposals/{proposal_id}/cancel")
+    assert cancelled.status_code == 200
+    assert cancelled.json()["card"]["status"] == "cancelled"
+    assert cancelled.json()["message"]["text"] == "Proposal cancelled."
+    again = client.post(f"/api/proposals/{proposal_id}/cancel")
+    assert (again.status_code, again.json()["message"]) == (200, None)
+    response = client.post(f"/api/proposals/{proposal_id}/confirm")
+    assert response.status_code == 409
+    assert "cancelled" in response.json()["detail"]
+    assert response.json()["card"]["status"] == "cancelled"
+    assert [m["text"] for m in client.get("/api/history").json()["messages"]].count("Proposal cancelled.") == 1
+    assert Bookings(connect(tmp_path / "web.db")).trips(f"web:{client.cookies['uid']}") == []
+
+
+def test_cancelling_a_confirmed_proposal_is_a_conflict(tmp_path):
+    client = TestClient(make_app(tmp_path, proposing_model()))
+    proposal_id = propose(client)["proposal_id"]
+    client.post(f"/api/proposals/{proposal_id}/confirm")
+    response = client.post(f"/api/proposals/{proposal_id}/cancel")
+    assert response.status_code == 409
+    assert "already confirmed" in response.json()["detail"]
+    assert response.json()["card"]["status"] == "confirmed"
+
+
+def test_an_expired_proposal_cannot_be_confirmed(tmp_path):
+    clock = Clock()
+    client = TestClient(make_app(tmp_path, proposing_model(), clock=clock))
+    proposal_id = propose(client)["proposal_id"]
+    clock.at = START + PROPOSAL_TTL
+    response = client.post(f"/api/proposals/{proposal_id}/confirm")
+    assert response.status_code == 409
+    assert "expired" in response.json()["detail"]
+    assert response.json()["card"]["status"] == "expired"
+    [_, proposed] = client.get("/api/history").json()["messages"]
+    assert proposed["cards"][1]["status"] == "expired"
+
+
+def test_confirm_never_calls_the_model(tmp_path):
+    # Rule 1: the model is broken, so any model call would fail the request.
+    clock = Clock()
+    client = TestClient(make_app(tmp_path, broken_model(), clock=clock))
+    client.get("/api/health")
+    key = f"web:{client.cookies['uid']}"
+    booking = Booking(Bookings(connect(tmp_path / "web.db")), now=clock)
+    booking.remember_offers(key, [p.offer for p in Catalog(FallbackProvider()).hotels("Berlin", date(2026, 12, 7), date(2026, 12, 9))])
+    proposal_id = booking.propose_trip(key, hotel_offer_id=IN_POLICY_HOTEL).proposal.id
+    response = client.post(f"/api/proposals/{proposal_id}/confirm")
+    assert response.status_code == 200
+    assert response.json()["card"]["status"] == "confirmed"
+    assert response.json()["message"]["text"].startswith("Booked.")

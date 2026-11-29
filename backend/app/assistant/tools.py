@@ -13,8 +13,10 @@ from datetime import date
 from pydantic_ai import ModelRetry, RunContext
 
 from app.assistant.deps import Deps
+from app.domain.policy import check_flight, check_hotel
 from app.services import airports
 from app.services.airports import UnknownLocation
+from app.services.booking import BookingError
 
 
 def _unknown(error: UnknownLocation) -> ModelRetry:
@@ -27,7 +29,7 @@ def _require_not_past(field: str, day: date, today: date) -> None:
 
 
 def search_flights(ctx: RunContext[Deps], origin: str, destination: str, day: date) -> list[dict]:
-    """Search one-way flights on one day. Returns up to three labelled picks, each with a reason.
+    """Search one-way flights on one day. Returns up to three labelled picks, each with a reason and its travel policy result.
 
     Args:
         origin: City name or airport code the traveller leaves from, e.g. "Tel Aviv" or "TLV".
@@ -41,11 +43,12 @@ def search_flights(ctx: RunContext[Deps], origin: str, destination: str, day: da
         picks = ctx.deps.catalog.flights(origin, destination, day)
     except UnknownLocation as error:
         raise _unknown(error) from error
-    return [pick.model_dump(mode="json") for pick in picks]
+    ctx.deps.booking.remember_offers(ctx.deps.user_id, [pick.offer for pick in picks])
+    return [{**pick.model_dump(mode="json"), "policy": check_flight(pick.offer).model_dump()} for pick in picks]
 
 
 def search_hotels(ctx: RunContext[Deps], city: str, check_in: date, check_out: date) -> list[dict]:
-    """Search hotels in a city for a stay. Returns up to three labelled picks, each with a reason.
+    """Search hotels in a city for a stay. Returns up to three labelled picks, each with a reason and its travel policy result.
 
     Args:
         city: City name or airport code of the destination, e.g. "Berlin".
@@ -59,4 +62,49 @@ def search_hotels(ctx: RunContext[Deps], city: str, check_in: date, check_out: d
         picks = ctx.deps.catalog.hotels(city, check_in, check_out)
     except UnknownLocation as error:
         raise _unknown(error) from error
-    return [pick.model_dump(mode="json") for pick in picks]
+    ctx.deps.booking.remember_offers(ctx.deps.user_id, [pick.offer for pick in picks])
+    return [{**pick.model_dump(mode="json"), "policy": check_hotel(pick.offer).model_dump()} for pick in picks]
+
+
+def propose_trip(
+    ctx: RunContext[Deps],
+    flight_offer_id: str | None = None,
+    return_flight_offer_id: str | None = None,
+    hotel_offer_id: str | None = None,
+    business_reason: str | None = None,
+) -> dict:
+    """Propose a trip for the user to confirm. This does not book anything.
+
+    It creates a pending proposal, shown to the user with a Confirm button; only
+    the user's click books it. Give at least one offer id, exactly as it appears
+    in this conversation's search results.
+
+    Returns status "proposed" (with the proposal), "needs_reason" (a soft policy
+    violation: ask the user why, then call again with business_reason) or
+    "blocked" (a hard policy violation: it cannot be booked).
+
+    Args:
+        flight_offer_id: Id of the outbound flight offer, from search_flights.
+        return_flight_offer_id: Id of the return flight offer, from search_flights.
+        hotel_offer_id: Id of the hotel offer, from search_hotels.
+        business_reason: The user's own words on why an out-of-policy offer is needed. Only when asked for.
+    """
+    booking = ctx.deps.booking
+    try:
+        outcome = booking.propose_trip(
+            ctx.deps.user_id, flight_offer_id, return_flight_offer_id, hotel_offer_id, business_reason
+        )
+    except BookingError as error:
+        raise ModelRetry(str(error)) from error
+    if outcome.status == "proposed":
+        return {"status": "proposed", "proposal": booking.card(ctx.deps.user_id, outcome.proposal.id)}
+    violations = [{"rule": v.rule, "message": v.message} for v in outcome.violations]
+    if outcome.status == "needs_reason":
+        return {
+            "status": "needs_reason", "violations": violations,
+            "next": "Ask the user for a business reason, then call propose_trip again with business_reason.",
+        }
+    return {
+        "status": "blocked", "violations": violations,
+        "next": "Tell the user which rule blocks this and offer an in-policy alternative.",
+    }

@@ -33,10 +33,11 @@ class Conversations:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self._conn = conn
 
-    def add_message(self, key: str, role: str, text: str, status: str = "ok") -> None:
-        """Save one message to show the user."""
+    def add_message(self, key: str, role: str, text: str, status: str = "ok") -> DisplayMessage:
+        """Save one message to show the user. Returns it as saved."""
         with self._conn:
-            self._insert_message(key, role, text, status)
+            message_id = self._insert_message(key, role, text, status)
+        return self.history(key, limit=1, before=message_id + 1)[0]  # the newest message up to and including it
 
     def save_turn(self, key: str, model_messages: list[ModelMessage], reply: str, cards: list[dict]) -> None:
         """Save a finished turn: what the model said and did, and the reply and its cards to show.
@@ -100,8 +101,8 @@ class Conversations:
         ).fetchall()
         return [message for row in rows for message in ModelMessagesTypeAdapter.validate_json(row["messages_json"])]
 
-    def _insert_message(self, key: str, role: str, text: str, status: str, card_json: str | None = None) -> None:
-        self._conn.execute(
+    def _insert_message(self, key: str, role: str, text: str, status: str, card_json: str | None = None) -> int:
+        return self._conn.execute(
             "INSERT INTO messages (conversation_key, role, text, status, card_json) VALUES (?, ?, ?, ?, ?)",
             (key, role, text, status, card_json),
-        )
+        ).lastrowid

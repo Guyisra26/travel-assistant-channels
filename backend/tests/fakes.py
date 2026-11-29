@@ -16,6 +16,8 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 class Script:
     steps: list[ToolCallPart | str]
     tool_names_seen: set[str] = field(default_factory=set)
+    tool_schemas_seen: dict[str, dict] = field(default_factory=dict)  # each tool's parameters, as the model sees them
+    tool_descriptions_seen: dict[str, str] = field(default_factory=dict)
     user_texts_seen: list[list[str]] = field(default_factory=list)  # one list per model request
     instructions_seen: list[str | None] = field(default_factory=list)
     messages_seen: list[list[ModelMessage]] = field(default_factory=list)  # everything shown, per request
@@ -23,6 +25,8 @@ class Script:
 
     def _answer(self, messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         self.tool_names_seen |= {t.name for t in info.function_tools}
+        self.tool_schemas_seen |= {t.name: t.parameters_json_schema for t in info.function_tools}
+        self.tool_descriptions_seen |= {t.name: t.description or "" for t in info.function_tools}
         self.instructions_seen.append(info.instructions)
         self.messages_seen.append(list(messages))
         self.user_texts_seen.append([

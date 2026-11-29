@@ -64,3 +64,59 @@ class Pick(Frozen, Generic[OfferT]):
     label: PickLabel
     reason: str
     offer: OfferT
+
+
+class PolicyResult(Frozen):
+    """What the travel policy says about one offer. `rule` and `message` are None when it is "ok"."""
+
+    level: Literal["ok", "soft", "hard"]
+    rule: str | None = None
+    message: str | None = None
+
+
+class TripPlan(Frozen):
+    """The snapshot of the offers a proposal is for. Confirm books exactly this, never a new search."""
+
+    outbound: FlightOffer | None = None
+    return_flight: FlightOffer | None = None
+    hotel: HotelOffer | None = None
+
+
+class Proposal(Frozen):
+    """A trip the model proposed and only the user can confirm. "Expired" is computed from expires_at."""
+
+    id: str
+    user_id: str
+    kind: Literal["trip"]
+    status: Literal["pending", "confirmed", "cancelled"]
+    plan: TripPlan
+    total_cents: int
+    currency: str
+    requires_review: bool  # soft violations with a business reason: the trip is sent for manager review
+    business_reason: str | None
+    violations: list[PolicyResult]
+    created_at: datetime
+    expires_at: datetime
+    decided_at: datetime | None
+    trip_id: int | None
+
+
+class Trip(Frozen):
+    id: int
+    user_id: str
+    status: Literal["booked", "sent_for_review"]
+    plan: TripPlan
+    total_cents: int
+    currency: str
+    confirmation_code: str
+    created_at: datetime
+
+
+class Expense(Frozen):
+    id: int
+    user_id: str
+    trip_id: int
+    description: str
+    amount_cents: int
+    currency: str
+    created_at: datetime
