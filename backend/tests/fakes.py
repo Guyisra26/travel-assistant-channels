@@ -18,11 +18,13 @@ class Script:
     tool_names_seen: set[str] = field(default_factory=set)
     user_texts_seen: list[list[str]] = field(default_factory=list)  # one list per model request
     instructions_seen: list[str | None] = field(default_factory=list)
+    messages_seen: list[list[ModelMessage]] = field(default_factory=list)  # everything shown, per request
     _next: int = 0
 
     def _answer(self, messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         self.tool_names_seen |= {t.name for t in info.function_tools}
         self.instructions_seen.append(info.instructions)
+        self.messages_seen.append(list(messages))
         self.user_texts_seen.append([
             p.content for m in messages for p in m.parts
             if isinstance(p, UserPromptPart) and isinstance(p.content, str)
@@ -45,3 +47,16 @@ class Script:
 
 def scripted(*steps: ToolCallPart | str) -> Script:
     return Script(list(steps))
+
+
+def broken_model() -> FunctionModel:
+    """A model whose provider fails on every request."""
+
+    def broken(messages, info):
+        raise RuntimeError("provider exploded")
+
+    async def broken_stream(messages, info):
+        raise RuntimeError("provider exploded")
+        yield ""
+
+    return FunctionModel(broken, stream_function=broken_stream)

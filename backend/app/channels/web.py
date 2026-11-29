@@ -1,0 +1,174 @@
+"""The web channel: the HTTP API the React chat calls.
+
+Like every channel it does two things only: decide the conversation key and
+show the reply. The key is "web:<uid>", where uid comes from a cookie this
+server issues. It never comes from the request body, so a browser can only
+ever reach its own conversation.
+
+The chat endpoint speaks AG-UI, the event protocol the React client reads. The
+turn itself is run by Runner.run_turn, like in every channel; this module only
+translates what the runner reports (tool calls, then the reply) into AG-UI
+events.
+
+Every handler is `async def`, so all database access happens on the event
+loop's one thread and never interleaves with a running turn's writes.
+"""
+
+import asyncio
+import json
+import secrets
+import uuid
+from dataclasses import asdict
+from typing import Annotated
+
+from ag_ui.core import (
+    BaseEvent,
+    RunAgentInput,
+    RunErrorEvent,
+    RunFinishedEvent,
+    RunStartedEvent,
+    TextMessageContentEvent,
+    TextMessageEndEvent,
+    TextMessageStartEvent,
+    ToolCallArgsEvent,
+    ToolCallEndEvent,
+    ToolCallStartEvent,
+)
+from ag_ui.encoder import EventEncoder
+from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi.responses import StreamingResponse
+
+from app.assistant.runner import Reply, Runner
+from app.config import Settings
+from app.storage.conversations import Conversations
+
+MAX_TEXT_CHARS = 4000
+COOKIE_NAME = "uid"
+COOKIE_MAX_AGE = 365 * 24 * 60 * 60  # one year, in seconds
+
+
+def create_app(runner: Runner, conversations: Conversations, settings: Settings) -> FastAPI:
+    app = FastAPI()
+    # Turns still running. Holding each task here until it is done means a turn
+    # finishes and is saved even after its browser has gone away.
+    running: set[asyncio.Task] = set()
+
+    @app.middleware("http")
+    async def identify(request: Request, call_next):
+        """Give each browser a random id the first time it calls, and remember it in a cookie."""
+        uid = request.cookies.get(COOKIE_NAME)
+        is_new = not uid
+        if is_new:
+            uid = secrets.token_urlsafe(32)
+        request.state.uid = uid
+        response = await call_next(request)
+        if is_new:
+            response.set_cookie(
+                COOKIE_NAME,
+                uid,
+                max_age=COOKIE_MAX_AGE,
+                path="/",
+                httponly=True,  # page scripts cannot read it
+                samesite="lax",  # other sites cannot post to us with it
+                secure=settings.cookie_secure,
+            )
+        return response
+
+    @app.get("/api/health")
+    async def health() -> dict:
+        return {"status": "ok"}
+
+    @app.get("/api/history")
+    async def history(
+        request: Request,
+        limit: Annotated[int, Query(ge=1, le=100)] = 30,
+        before: Annotated[int | None, Query(ge=1)] = None,
+    ) -> dict:
+        """One page of what this browser's conversation showed, oldest first."""
+        # Ask for one row more than the page holds: if it comes back, there is an older page.
+        messages = conversations.history(_key(request), limit=limit + 1, before=before)
+        has_more = len(messages) > limit
+        if has_more:
+            messages = messages[1:]  # oldest first, so the extra row is the first one
+        return {"messages": [asdict(m) for m in messages], "has_more": has_more}
+
+    @app.post("/api/conversation/new", status_code=204)
+    async def new_conversation(request: Request) -> Response:
+        """The model forgets this conversation so far. The history shown stays."""
+        runner.start_new_conversation(_key(request))
+        return Response(status_code=204)
+
+    @app.post("/api/chat")
+    async def chat(request: Request, run: RunAgentInput) -> StreamingResponse:
+        """Answer the browser's newest message, as a stream of AG-UI events."""
+        text = _new_text(run)  # rejects a bad message before anything is saved
+        key = _key(request)
+        queue: asyncio.Queue[BaseEvent | None] = asyncio.Queue()
+        queue.put_nowait(RunStartedEvent(thread_id=run.thread_id, run_id=run.run_id))
+
+        def on_tool(name: str, args: dict) -> None:
+            tool_call_id = str(uuid.uuid4())
+            queue.put_nowait(ToolCallStartEvent(tool_call_id=tool_call_id, tool_call_name=name))
+            queue.put_nowait(ToolCallArgsEvent(tool_call_id=tool_call_id, delta=json.dumps(args)))
+            queue.put_nowait(ToolCallEndEvent(tool_call_id=tool_call_id))
+
+        async def turn() -> None:
+            try:
+                reply = await runner.run_turn(key, text, on_tool)
+                for event in _closing_events(run, reply):
+                    queue.put_nowait(event)
+            finally:
+                queue.put_nowait(None)  # tells the stream the turn is over
+
+        # The turn runs as its own task, not inside the response: if the browser
+        # disconnects, the response stops but the turn still finishes and is saved.
+        task = asyncio.create_task(turn())
+        running.add(task)
+        task.add_done_callback(running.discard)
+
+        encoder = EventEncoder()
+
+        async def stream():
+            # Each event is sent as soon as the turn produces it, not at the end.
+            while (event := await queue.get()) is not None:
+                yield encoder.encode(event)
+
+        return StreamingResponse(stream(), media_type=encoder.get_content_type())
+
+    return app
+
+
+def _key(request: Request) -> str:
+    """The conversation key, from the id the cookie carries."""
+    return f"web:{request.state.uid}"
+
+
+def _new_text(run: RunAgentInput) -> str:
+    """The browser's newest message: the last message, if it is the user's.
+
+    Everything else in the body (earlier messages, threadId, state, tools) is
+    ignored. The conversation so far is what this server saved, not what the
+    browser says it was.
+    """
+    last = run.messages[-1] if run.messages else None
+    if last is None or last.role != "user" or not isinstance(last.content, str):
+        raise HTTPException(400, detail="The last message must be a text message from the user.")
+    text = last.content.strip()
+    if not text:
+        raise HTTPException(400, detail="The message is empty.")
+    if len(text) > MAX_TEXT_CHARS:
+        raise HTTPException(400, detail=f"The message is longer than {MAX_TEXT_CHARS} characters.")
+    return text
+
+
+def _closing_events(run: RunAgentInput, reply: Reply) -> list[BaseEvent]:
+    """How the stream ends: the reply as one text message, or the apology as a run error."""
+    if not reply.ok:
+        return [RunErrorEvent(message=reply.text)]
+    message_id = str(uuid.uuid4())
+    return [
+        TextMessageStartEvent(message_id=message_id, role="assistant"),
+        TextMessageContentEvent(message_id=message_id, delta=reply.text),
+        TextMessageEndEvent(message_id=message_id),
+        RunFinishedEvent(thread_id=run.thread_id, run_id=run.run_id),
+    ]

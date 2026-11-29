@@ -16,3 +16,14 @@ def test_database_path_has_a_default_and_can_be_overridden(monkeypatch):
     assert load_settings().database_path == "data/app.db"
     monkeypatch.setenv("DATABASE_PATH", "/var/data/app.db")
     assert load_settings().database_path == "/var/data/app.db"
+
+
+def test_cookie_secure_is_true_only_for_1_or_true(monkeypatch):
+    monkeypatch.delenv("COOKIE_SECURE", raising=False)
+    assert load_settings().cookie_secure is False
+    for value in ["1", "true", "TRUE", "True"]:
+        monkeypatch.setenv("COOKIE_SECURE", value)
+        assert load_settings().cookie_secure is True
+    for value in ["", "0", "false", "yes"]:
+        monkeypatch.setenv("COOKIE_SECURE", value)
+        assert load_settings().cookie_secure is False

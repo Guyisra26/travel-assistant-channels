@@ -14,13 +14,8 @@ import sys
 
 from dotenv import load_dotenv
 
-from app.assistant.agent import build_agent
-from app.assistant.runner import Runner
+from app.bootstrap import build
 from app.config import load_settings
-from app.services.catalog import Catalog
-from app.services.providers.fallback import FallbackProvider
-from app.storage.conversations import Conversations
-from app.storage.db import connect
 
 
 def _print_tool(name: str, args: dict) -> None:
@@ -38,9 +33,7 @@ async def main() -> int:
         print("ANTHROPIC_API_KEY is not set. Copy .env.example to backend/.env and put your key there.")
         return 1
 
-    settings = load_settings()
-    conversations = Conversations(connect(settings.database_path))
-    runner = Runner(agent=build_agent(), conversations=conversations, catalog=Catalog(FallbackProvider()))
+    runner, conversations = build(load_settings())
     key = f"terminal:{args.user}"
     print(f'Travel assistant, talking as "{args.user}". Type "new" for a new conversation, "exit" to quit.')
     earlier = conversations.history(key, limit=6)
@@ -63,7 +56,7 @@ async def main() -> int:
         if not text:
             continue
         reply = await runner.run_turn(key, text, _print_tool)
-        print(f"Ava:  {reply}\n")
+        print(f"Ava:  {reply.text}\n")
     return 0
 
 

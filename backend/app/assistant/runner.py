@@ -14,6 +14,7 @@ import asyncio
 import logging
 from collections import defaultdict
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date
 
 from pydantic_ai import Agent, AgentRunResultEvent, FunctionToolCallEvent
@@ -27,6 +28,15 @@ log = logging.getLogger(__name__)
 OnTool = Callable[[str, dict], None]
 
 APOLOGY = "Something went wrong on my side and I could not finish that. Nothing was lost; please try again."
+
+
+@dataclass(frozen=True)
+class Reply:
+    """What a turn produced. `ok` is False when `text` is the apology, so a channel
+    can show a failure as a failure instead of as an ordinary answer."""
+
+    text: str
+    ok: bool
 
 
 def _ignore_tool(name: str, args: dict) -> None:
@@ -49,7 +59,7 @@ class Runner:
         # answered one after the other, so the second sees the first's result.
         self._locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
-    async def run_turn(self, key: str, text: str, on_tool: OnTool = _ignore_tool) -> str:
+    async def run_turn(self, key: str, text: str, on_tool: OnTool = _ignore_tool) -> Reply:
         """Answer `text` in the conversation `key`. Returns the reply.
 
         `key` identifies both the conversation and the user, e.g. "slack:U123".
@@ -76,9 +86,9 @@ class Runner:
             except Exception:  # noqa: BLE001 - a channel must always get an answer back
                 log.exception("turn_failed conversation=%s", key)
                 self._conversations.add_message(key, "assistant", APOLOGY, status="error")
-                return APOLOGY
+                return Reply(APOLOGY, ok=False)
             self._conversations.save_turn(key, new_messages, reply)
-            return reply
+            return Reply(reply, ok=True)
 
     def start_new_conversation(self, key: str) -> None:
         """The model forgets what was said so far. The history shown to the user is kept."""
