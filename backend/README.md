@@ -44,7 +44,8 @@ The bot answers direct messages. Slack POSTs each event to `POST /slack/events` 
    **Signing Secret** (Basic Information > App Credentials) into `SLACK_SIGNING_SECRET` in `.env`, then restart the server.
    Its startup log says `Slack channel enabled`. Without both values the server runs without Slack and the route does not exist.
 4. In **Event Subscriptions**, set the Request URL to `https://<deployed host>/slack/events`. Slack sends a signed
-   check to it and shows "Verified" when the server answers.
+   check to it and shows "Verified" when the server answers. **Interactivity & Shortcuts** uses the same URL (the
+   manifest sets it); that is where a click on a proposal's Confirm or Cancel button arrives.
 
 A direct message with the bot is one continuous conversation per Slack user, and the bot remembers it across messages.
 Writing `new conversation` (or `new`) makes it forget what was said so far and start again.

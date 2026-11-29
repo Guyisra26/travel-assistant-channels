@@ -2,6 +2,7 @@ import json
 import logging
 import time
 from datetime import UTC, date, datetime
+from urllib.parse import urlencode
 
 import pytest
 from fastapi.testclient import TestClient
@@ -291,7 +292,7 @@ def make_slack_app(tmp_path, script, token="xoxb-test", secret=SIGNING_SECRET):
         slack_bot_token=token, slack_signing_secret=secret,
     )
     app = create_app(runner, conversations, booking, settings)
-    return app, mount_slack(app, runner, settings)
+    return app, mount_slack(app, runner, conversations, booking, settings)
 
 
 def slack_headers(body: str, secret: str = SIGNING_SECRET) -> dict:
@@ -321,6 +322,27 @@ def test_a_badly_signed_slack_event_is_rejected_and_never_answered(tmp_path):
     assert "set-cookie" not in response.headers
     assert script.user_texts_seen == []
     assert stored(tmp_path).history("slack:T1:U1") == []
+
+
+def test_a_badly_signed_slack_button_click_is_rejected_and_nothing_is_booked(tmp_path):
+    app, _ = make_slack_app(tmp_path, scripted("never"))
+    key = "slack:T1:U1"
+    booking = Booking(Bookings(connect(tmp_path / "web.db")))
+    booking.remember_offers(key, [p.offer for p in Catalog(FallbackProvider()).hotels("Berlin", date(2026, 12, 7), date(2026, 12, 9))])
+    proposal_id = booking.propose_trip(key, hotel_offer_id=IN_POLICY_HOTEL).proposal.id
+    # A block_actions payload as Slack sends it: form-encoded, the JSON in the "payload" field.
+    payload = {
+        "type": "block_actions", "team": {"id": "T1"}, "user": {"id": "U1", "team_id": "T1"}, "channel": {"id": "D1"},
+        "container": {"type": "message", "message_ts": "1.1", "channel_id": "D1"},
+        "actions": [{"type": "button", "action_id": "proposal_confirm", "block_id": f"proposal:{proposal_id}", "value": proposal_id}],
+    }
+    body = urlencode({"payload": json.dumps(payload)})
+    headers = {**slack_headers(body, secret="not-the-secret"), "content-type": "application/x-www-form-urlencoded"}
+    response = TestClient(app).post("/slack/events", content=body, headers=headers)
+    assert response.status_code == 401
+    assert booking.card(key, proposal_id)["status"] == "pending"
+    assert Bookings(connect(tmp_path / "web.db")).trips(key) == []
+    assert stored(tmp_path).history(key) == []
 
 
 def test_a_correctly_signed_url_verification_gets_its_challenge_back(tmp_path):

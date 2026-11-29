@@ -13,6 +13,10 @@ How a message travels (Events API over HTTP): Slack POSTs the event to
 answers Slack 200 straight away (Slack wants that within 3 seconds, or it sends
 the event again), and only then runs our listener as a background task. So a
 turn may take as long as it needs; the user sees "Working on it…" meanwhile.
+
+A click on a proposal's Confirm or Cancel button arrives at the same URL, signed
+the same way. The listener acknowledges it first, then books or cancels by code
+alone (no model), for the user Slack says clicked, and redraws the message.
 """
 
 import asyncio
@@ -23,10 +27,14 @@ from fastapi import FastAPI, Request
 from slack_bolt.adapter.fastapi.async_handler import AsyncSlackRequestHandler
 from slack_bolt.async_app import AsyncApp
 
+from app.assistant.cards import refresh
+from app.assistant.decisions import decide
 from app.assistant.runner import CardReady, Runner, ToolCalled
-from app.channels.slack_blocks import blocks_for_reply
+from app.channels.slack_blocks import CANCEL_ACTION, CONFIRM_ACTION, blocks_for_reply
 from app.channels.web import MAX_TEXT_CHARS
 from app.config import Settings
+from app.services.booking import Booking
+from app.storage.conversations import Conversations
 
 log = logging.getLogger(__name__)
 
@@ -40,14 +48,16 @@ SEEN_LIMIT = 1000
 
 
 class SlackChannel:
-    """Answers one Slack message event. Knows nothing of Bolt, so tests drive it with a fake client.
+    """Answers one Slack message event or button click. Knows nothing of Bolt, so tests drive it with a fake client.
 
-    `client` is anything with async chat_postMessage and chat_update, as
-    Slack's AsyncWebClient has.
+    `client` is anything with async chat_postMessage, chat_update and
+    chat_postEphemeral, as Slack's AsyncWebClient has.
     """
 
-    def __init__(self, runner: Runner) -> None:
+    def __init__(self, runner: Runner, conversations: Conversations, booking: Booking) -> None:
         self._runner = runner
+        self._conversations = conversations
+        self._booking = booking
         # The messages already answered, newest last; the oldest are forgotten past SEEN_LIMIT.
         # This is memory of this one process: after a restart it is empty, so an
         # event Slack redelivers right across a restart could be answered twice.
@@ -97,8 +107,35 @@ class SlackChannel:
         except Exception:  # noqa: BLE001 - Slack refused a call; whatever the runner saved stays saved
             log.exception("slack_delivery_failed conversation=%s", key)
 
+    async def handle_decision(
+        self, action: str, proposal_id: str, team_id: str, user_id: str, channel: str, message_ts: str, client
+    ) -> None:
+        """A Confirm or Cancel click on the proposal in message `message_ts`. `action` is "confirm" or "cancel".
 
-def mount_slack(app: FastAPI, runner: Runner, settings: Settings) -> bool:
+        The user is the one Slack says clicked; the proposal id is only the
+        button's value, so anyone else's id is answered like an unknown one,
+        to the clicking user alone.
+        """
+        key = f"slack:{team_id}:{user_id}"
+        try:
+            decision = decide(self._booking, self._conversations, key, proposal_id, action)
+            if decision.outcome.status == "not_found":
+                await client.chat_postEphemeral(channel=channel, user=user_id, text=decision.outcome.message)
+                return
+            shown = self._conversations.message_with_proposal(key, proposal_id)
+            if shown is None:
+                await client.chat_postMessage(channel=channel, text=decision.outcome.message)
+                return
+            # Redrawn from the stored reply, so the card shows the proposal as it is now (and a decided one has no buttons).
+            cards = refresh(shown.cards, self._booking, key)
+            await client.chat_update(channel=channel, ts=message_ts, text=shown.text, blocks=blocks_for_reply(shown.text, cards))
+            if decision.message:  # the first success only; a repeated click posts nothing
+                await client.chat_postMessage(channel=channel, text=decision.message.text)
+        except Exception:  # noqa: BLE001 - Slack refused a call; the decision itself is already saved
+            log.exception("slack_decision_failed conversation=%s", key)
+
+
+def mount_slack(app: FastAPI, runner: Runner, conversations: Conversations, booking: Booking, settings: Settings) -> bool:
     """Add POST /slack/events to the app when both Slack settings are present. Returns whether it did.
 
     Without them nothing is added, so the server still runs, without Slack.
@@ -106,13 +143,24 @@ def mount_slack(app: FastAPI, runner: Runner, settings: Settings) -> bool:
     if not (settings.slack_bot_token and settings.slack_signing_secret):
         return False
     bolt = AsyncApp(token=settings.slack_bot_token, signing_secret=settings.slack_signing_secret)
-    channel = SlackChannel(runner)
+    channel = SlackChannel(runner, conversations, booking)
 
     @bolt.event("message")
     async def on_message(event: dict, body: dict, client) -> None:
         # Bolt calls this only for a request whose signature it verified, after it
         # has already answered Slack 200. body["team_id"] is the workspace the event came from.
         await channel.handle_message(event, body["team_id"], client)
+
+    async def on_click(ack, body: dict, action: dict, client) -> None:
+        # A block_actions payload Bolt verified. Slack shows the user an error unless it is acknowledged within 3 seconds.
+        await ack()
+        await channel.handle_decision(
+            "confirm" if action["action_id"] == CONFIRM_ACTION else "cancel", action["value"],
+            body["team"]["id"], body["user"]["id"], body["container"]["channel_id"], body["container"]["message_ts"], client,
+        )
+
+    bolt.action(CONFIRM_ACTION)(on_click)
+    bolt.action(CANCEL_ACTION)(on_click)
 
     handler = AsyncSlackRequestHandler(bolt)
 

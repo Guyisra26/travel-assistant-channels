@@ -63,17 +63,20 @@ class Conversations:
             """,
             (key, before, before, limit),
         ).fetchall()
-        return [
-            DisplayMessage(
-                id=r["id"],
-                role=r["role"],
-                text=r["text"],
-                status=r["status"],
-                created_at=r["created_at"],
-                cards=json.loads(r["card_json"]) if r["card_json"] else [],
-            )
-            for r in reversed(rows)
-        ]
+        return [_display(r) for r in reversed(rows)]
+
+    def message_with_proposal(self, key: str, proposal_id: str) -> DisplayMessage | None:
+        """The message in this conversation whose cards include this trip proposal, or None."""
+        row = self._conn.execute(
+            """
+            SELECT id, role, text, status, created_at, card_json FROM messages
+            WHERE conversation_key = ? AND card_json IS NOT NULL
+              AND EXISTS (SELECT 1 FROM json_each(card_json) WHERE json_extract(value, '$.proposal_id') = ?)
+            ORDER BY id DESC LIMIT 1
+            """,
+            (key, proposal_id),
+        ).fetchone()
+        return _display(row) if row else None
 
     def context(self, key: str) -> list[ModelMessage]:
         """What the model should be shown: the turns since the last "new conversation"."""
@@ -106,3 +109,14 @@ class Conversations:
             "INSERT INTO messages (conversation_key, role, text, status, card_json) VALUES (?, ?, ?, ?, ?)",
             (key, role, text, status, card_json),
         ).lastrowid
+
+
+def _display(row: sqlite3.Row) -> DisplayMessage:
+    return DisplayMessage(
+        id=row["id"],
+        role=row["role"],
+        text=row["text"],
+        status=row["status"],
+        created_at=row["created_at"],
+        cards=json.loads(row["card_json"]) if row["card_json"] else [],
+    )

@@ -15,32 +15,43 @@ import sys
 
 from dotenv import load_dotenv
 
+from app.assistant import decisions
 from app.assistant.runner import CardReady, ToolCalled
 from app.bootstrap import build
+from app.channels.slack_blocks import money
 from app.config import load_settings
 from app.domain.policy import euros
 from app.services.booking import Booking
+from app.storage.conversations import Conversations
 
 NO_PENDING = "There is no pending proposal."
 
 
 def print_event(event: ToolCalled | CardReady) -> None:
-    """Show each tool call, and a proposal as one line. Other cards are not shown: the reply's text says it all."""
+    """Show each tool call, and a proposal, trips or expenses as one line. Search cards are not shown: the reply's text says it all."""
     if isinstance(event, ToolCalled):
         rendered = ", ".join(f"{key}={value!r}" for key, value in event.args.items())
         print(f"      [tool] {event.name}({rendered})")
-    elif event.card["kind"] == "trip_proposal":
-        card = event.card
+        return
+    card = event.card
+    if card["kind"] == "trip_proposal":
         print(f"      [proposal] total {euros(card['total_cents'])}, policy {card['policy']['level']}: type confirm to book")
+    elif card["kind"] == "trips":
+        trips = "; ".join(
+            f"{t['confirmation_code']} {t['status'].replace('_', ' ')} {money(t['total_cents'], t['currency'])}" for t in card["trips"]
+        )
+        print(f"      [trips] {trips}")
+    elif card["kind"] == "expenses":
+        total = f"total {money(card['total_cents'], card['currency'])}" if card["currency"] else "in more than one currency"
+        print(f"      [expenses] {len(card['expenses'])} expenses, {total}")
 
 
-def decide(booking: Booking, key: str, command: str) -> str:
+def decide(booking: Booking, conversations: Conversations, key: str, command: str) -> str:
     """Confirm or cancel this user's newest pending proposal. Returns the sentence to print."""
     proposal_id = booking.newest_pending(key)
     if proposal_id is None:
         return NO_PENDING
-    outcome = booking.confirm(key, proposal_id) if command == "confirm" else booking.cancel(key, proposal_id)
-    return outcome.message
+    return decisions.decide(booking, conversations, key, proposal_id, command).outcome.message
 
 
 async def main() -> int:
@@ -75,7 +86,7 @@ async def main() -> int:
             print("      (new conversation)\n")
             continue
         if text.lower() in {"confirm", "cancel"}:
-            print(f"Ava:  {decide(wired.booking, key, text.lower())}\n")
+            print(f"Ava:  {decide(wired.booking, conversations, key, text.lower())}\n")
             continue
         if not text:
             continue

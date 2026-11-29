@@ -1,11 +1,16 @@
 import json
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 
+from app.assistant.cards import card_for
 from app.channels.slack_blocks import MARKDOWN_LIMIT, blocks_for_reply, money
+from app.domain.policy import check_flight, check_hotel
+from app.services.booking import SIMULATED, Booking
 from app.services.catalog import Catalog
 from app.services.providers.fallback import FallbackProvider
+from app.storage.bookings import Bookings
+from app.storage.db import connect
 
 
 def flight_card() -> dict:
@@ -75,7 +80,7 @@ def test_sample_data_line_appears_only_for_fallback_offers():
 
 
 def test_an_unknown_card_kind_renders_nothing():
-    assert blocks_for_reply("x", [{"kind": "trip_proposal", "picks": []}]) == [{"type": "markdown", "text": "x"}]
+    assert blocks_for_reply("x", [{"kind": "something_new", "picks": []}]) == [{"type": "markdown", "text": "x"}]
 
 
 def test_long_text_is_cut_to_slacks_markdown_limit():
@@ -102,3 +107,143 @@ def test_names_from_a_provider_cannot_inject_slack_markup():
     card["picks"][0]["offer"]["name"] = "Bed & Breakfast <!channel>"
     text = blocks_for_reply("x", [card])[1]["text"]["text"]
     assert "Bed &amp; Breakfast &lt;!channel&gt;" in text
+
+
+# Trip proposals
+
+KEY = "slack:T1:U1"
+START = datetime(2026, 11, 29, 10, 0, tzinfo=UTC)
+REASON = "The client's office is next door"
+
+
+def booking_with_offers() -> tuple[Booking, list, list]:
+    booking = Booking(Bookings(connect(":memory:")), now=lambda: START)
+    flights = Catalog(FallbackProvider()).flights("Tel Aviv", "Berlin", date(2026, 12, 7))
+    hotels = Catalog(FallbackProvider()).hotels("Berlin", date(2026, 12, 7), date(2026, 12, 9))
+    booking.remember_offers(KEY, [p.offer for p in flights + hotels])
+    return booking, [p.offer for p in flights], [p.offer for p in hotels]
+
+
+def proposal_card(soft: bool = False, **changes) -> dict:
+    """A trip proposal card exactly as the booking service builds it (a flight and a hotel), with `changes` applied."""
+    booking, flights, hotels = booking_with_offers()
+    flight = next(f for f in flights if check_flight(f).level == "ok")
+    hotel = next(h for h in hotels if check_hotel(h).level == ("soft" if soft else "ok"))
+    outcome = booking.propose_trip(KEY, flight_offer_id=flight.id, hotel_offer_id=hotel.id, business_reason=REASON if soft else None)
+    return {**booking.card(KEY, outcome.proposal.id), **changes}
+
+
+def actions_blocks(blocks: list[dict]) -> list[dict]:
+    return [b for b in blocks if b["type"] == "actions"]
+
+
+def mrkdwn_texts(blocks: list[dict]) -> str:
+    """Every text Slack reads as markup (mrkdwn), where a "<!here>" would ping."""
+    return " ".join(b["text"]["text"] for b in blocks if isinstance(b.get("text"), dict) and b["text"]["type"] == "mrkdwn")
+
+
+def test_a_pending_proposal_shows_its_items_total_status_and_two_buttons():
+    card = proposal_card()
+    blocks = blocks_for_reply("Here is the trip.", [card])
+    [actions] = actions_blocks(blocks)
+    pid = card["proposal_id"]
+    assert actions["block_id"] == f"proposal:{pid}"
+    assert actions["elements"] == [
+        {"type": "button", "action_id": "proposal_confirm", "style": "primary",
+         "text": {"type": "plain_text", "text": "Confirm"}, "value": pid},
+        {"type": "button", "action_id": "proposal_cancel", "text": {"type": "plain_text", "text": "Cancel"}, "value": pid},
+    ]
+    shown = rendered(blocks)
+    outbound, hotel = card["outbound"], card["hotel"]
+    for text in [f"{outbound['airline']} {outbound['flight_number']}", "TLV → BER", hotel["name"],
+                 money(card["total_cents"], "EUR"), "Waiting for your confirmation. Expires at 10:30 UTC.", SIMULATED]:
+        assert text in shown
+    assert pid not in rendered([b for b in blocks if b["type"] != "actions"])  # the id is never shown, only carried
+
+
+def test_a_soft_violation_asks_to_send_for_review_and_shows_the_violation_and_the_reason():
+    card = proposal_card(soft=True)
+    assert card["policy"]["level"] == "soft"
+    blocks = blocks_for_reply("x", [card])
+    [actions] = actions_blocks(blocks)
+    assert [e["text"]["text"] for e in actions["elements"]] == ["Send for manager review", "Cancel"]
+    shown = rendered(blocks)
+    assert card["policy"]["violations"][0]["message"] in shown
+    assert REASON in shown
+
+
+@pytest.mark.parametrize(
+    ("status", "line"),
+    [("confirmed", "Booked. Confirmation ABC123."), ("sent_for_review", "Sent for manager review. Confirmation ABC123."),
+     ("cancelled", "Cancelled."), ("expired", "Expired.")],
+)
+def test_a_decided_proposal_has_no_buttons_and_says_what_happened(status, line):
+    code = "ABC123" if status in {"confirmed", "sent_for_review"} else None
+    blocks = blocks_for_reply("x", [proposal_card(status=status, confirmation_code=code)])
+    assert actions_blocks(blocks) == []
+    assert line in rendered(blocks)
+    assert "Waiting for your confirmation" not in rendered(blocks)
+
+
+def test_proposal_values_cannot_inject_slack_markup():
+    card = proposal_card(soft=True)
+    card["hotel"]["name"] = "Bed & Breakfast <!channel>"
+    card["business_reason"] = "<!here> please"
+    blocks = blocks_for_reply("x", [card])
+    assert "Bed &amp; Breakfast &lt;!channel&gt;" in mrkdwn_texts(blocks)
+    assert "<!" not in mrkdwn_texts(blocks)
+
+
+# Trips and expenses
+
+
+def booked() -> tuple[Booking, list[str]]:
+    """Two trips of KEY's: a hotel, then a flight and a hotel. Returns the service and the confirmation codes, oldest first."""
+    booking, flights, hotels = booking_with_offers()
+    hotel = next(h for h in hotels if check_hotel(h).level == "ok")
+    codes = [
+        booking.confirm(KEY, booking.propose_trip(KEY, **ids).proposal.id).trip.confirmation_code
+        for ids in ({"hotel_offer_id": hotel.id}, {"flight_offer_id": flights[0].id, "hotel_offer_id": hotel.id})
+    ]
+    return booking, codes
+
+
+def test_a_trips_card_is_one_line_per_trip_newest_first():
+    booking, (older, newer) = booked()
+    card = card_for("get_my_trips", booking.trips(KEY))
+    blocks = blocks_for_reply("Your trips.", [card])[1:]
+    [section] = blocks
+    lines = section["text"]["text"].split("\n")
+    assert len(lines) == 2
+    assert newer in lines[0] and "TLV → BER" in lines[0] and "Budget House Berlin" in lines[0] and "Booked" in lines[0]
+    assert money(card["trips"][0]["total_cents"], "EUR") in lines[0]
+    assert older in lines[1] and "TLV → BER" not in lines[1]
+
+
+def test_an_expenses_card_is_one_line_per_expense_and_a_total():
+    booking, _ = booked()
+    card = card_for("get_my_expenses", booking.expenses(KEY))
+    [section] = blocks_for_reply("Your expenses.", [card])[1:]
+    *lines, total = section["text"]["text"].split("\n")
+    assert len(lines) == 3
+    for line, expense in zip(lines, card["expenses"]):
+        assert expense["description"] in line and money(expense["amount_cents"], "EUR") in line
+    assert total == f"*Total {money(card['total_cents'], 'EUR')}*"
+
+
+def test_expenses_in_several_currencies_say_there_is_no_single_total():
+    card = {"kind": "expenses", "total_cents": 0, "currency": None, "expenses": [
+        {"id": 1, "trip_id": 1, "description": "Hotel A", "amount_cents": 100, "currency": "EUR", "created_at": "x"},
+        {"id": 2, "trip_id": 2, "description": "Hotel B", "amount_cents": 200, "currency": "USD", "created_at": "x"},
+    ]}
+    text = blocks_for_reply("x", [card])[1]["text"]["text"]
+    assert "€1" in text and "2 USD" in text
+    assert text.endswith("No single total: these are in more than one currency.")
+
+
+def test_trip_and_expense_values_cannot_inject_slack_markup():
+    booking, _ = booked()
+    trips, expenses = card_for("get_my_trips", booking.trips(KEY)), card_for("get_my_expenses", booking.expenses(KEY))
+    trips["trips"][0]["hotel"]["name"] = "<!channel>"
+    expenses["expenses"][0]["description"] = "Hotel <!here>"
+    assert "<!" not in mrkdwn_texts(blocks_for_reply("x", [trips, expenses]))

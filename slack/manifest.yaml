@@ -19,6 +19,9 @@ settings:
     request_url: https://YOUR-HOST/slack/events
     bot_events:
       - message.im
+  interactivity:
+    is_enabled: true # Confirm and Cancel buttons on a trip proposal
+    request_url: https://YOUR-HOST/slack/events # the same endpoint: Bolt tells clicks from events
   org_deploy_enabled: false
   socket_mode_enabled: false # Events API over HTTP
   token_rotation_enabled: false

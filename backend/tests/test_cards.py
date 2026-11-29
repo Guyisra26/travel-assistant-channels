@@ -50,3 +50,20 @@ def test_refresh_replaces_each_proposal_card_with_its_current_state():
     confirmed = {**PROPOSAL_CARD, "status": "confirmed"}
     booking = FakeBooking({("web:u1", "p1"): confirmed, ("web:other", "p2"): {"status": "cancelled"}})
     assert refresh([picks, PROPOSAL_CARD, gone], booking, "web:u1") == [picks, confirmed, gone]
+
+
+TRIPS = [{"id": 2, "confirmation_code": "ABC123"}, {"id": 1, "confirmation_code": "XYZ789"}]
+EXPENSES = {"expenses": [{"id": 1, "amount_cents": 17400}], "total_cents": 17400, "currency": "EUR"}
+
+
+def test_my_trips_become_a_trips_card_and_my_expenses_an_expenses_card():
+    assert card_for("get_my_trips", TRIPS) == {"kind": "trips", "trips": TRIPS}
+    assert card_for("get_my_expenses", EXPENSES) == {"kind": "expenses", **EXPENSES}
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "content"),
+    [("get_my_trips", []), ("get_my_expenses", {"expenses": [], "total_cents": 0, "currency": None}), ("get_my_trips", "x")],
+)
+def test_no_trips_or_no_expenses_have_no_card(tool_name, content):
+    assert card_for(tool_name, content) is None

@@ -7,11 +7,13 @@ from pydantic_ai.messages import ToolCallPart
 from slack_sdk.errors import SlackApiError
 
 from app.assistant.agent import build_agent
+from app.assistant.cards import refresh
 from app.assistant.runner import APOLOGY, Runner
 from app.channels.slack import NEW_CONVERSATION_DONE, TOO_LONG, WORKING, SlackChannel
 from app.channels.slack_blocks import blocks_for_reply
 from app.channels.web import MAX_TEXT_CHARS
-from app.services.booking import Booking
+from app.domain.policy import check_hotel
+from app.services.booking import CANCELLED, NOT_FOUND, Booking
 from app.services.catalog import Catalog
 from app.services.providers.fallback import FallbackProvider
 from app.storage.bookings import Bookings
@@ -43,6 +45,10 @@ class RecordingClient:
         self.calls.append(("chat_update", kwargs))
         return {"ok": True}
 
+    async def chat_postEphemeral(self, **kwargs) -> dict:
+        self.calls.append(("chat_postEphemeral", kwargs))
+        return {"ok": True}
+
 
 class UpdateFailsClient(RecordingClient):
     async def chat_update(self, **kwargs) -> dict:
@@ -50,14 +56,15 @@ class UpdateFailsClient(RecordingClient):
 
 
 def make_channel(tmp_path, model) -> SlackChannel:
+    conversations, booking = Conversations(connect(tmp_path / "slack.db")), Booking(Bookings(connect(tmp_path / "slack.db")))
     runner = Runner(
         agent=build_agent(model),
-        conversations=Conversations(connect(tmp_path / "slack.db")),
+        conversations=conversations,
         catalog=Catalog(FallbackProvider()),
-        booking=Booking(Bookings(connect(tmp_path / "slack.db"))),
+        booking=booking,
         today=lambda: date(2026, 11, 29),
     )
-    return SlackChannel(runner)
+    return SlackChannel(runner, conversations, booking)
 
 
 def saved(tmp_path, key: str) -> list[tuple[str, str, str]]:
@@ -193,3 +200,114 @@ async def test_over_long_text_is_refused_and_nothing_is_saved(tmp_path):
     assert client.calls == [("chat_postMessage", {"channel": "D1", "text": TOO_LONG})]
     assert script.user_texts_seen == []
     assert saved(tmp_path, "slack:T1:U1") == []
+
+
+# Confirm and Cancel buttons
+
+HOTEL_ARGS = {"city": "Berlin", "check_in": "2026-12-07", "check_out": "2026-12-09"}
+HOTELS = [p.offer for p in Catalog(FallbackProvider()).hotels("Berlin", date(2026, 12, 7), date(2026, 12, 9))]
+IN_POLICY_HOTEL = next(h.id for h in HOTELS if check_hotel(h).level == "ok")
+KEY = "slack:T1:U1"
+REPLY = "Here is the trip. Confirm it with the button."
+
+
+def proposing_channel(tmp_path) -> SlackChannel:
+    script = scripted(
+        ToolCallPart("search_hotels", HOTEL_ARGS), ToolCallPart("propose_trip", {"hotel_offer_id": IN_POLICY_HOTEL}), REPLY
+    )
+    return make_channel(tmp_path, script.model)
+
+
+async def propose(channel: SlackChannel) -> tuple[str, str]:
+    """A real turn that proposes a trip. Returns the proposal id, as the Confirm button carries it, and the reply's ts."""
+    client = RecordingClient()
+    await channel.handle_message(dm("book the best hotel in Berlin"), "T1", client)
+    [final] = [u for u in updates(client) if "blocks" in u]
+    [actions] = [b for b in final["blocks"] if b["type"] == "actions"]
+    return actions["elements"][0]["value"], final["ts"]
+
+
+def store(tmp_path) -> Bookings:
+    return Bookings(connect(tmp_path / "slack.db"))
+
+
+def redrawn(tmp_path) -> dict:
+    """The chat_update a click should make: the stored reply, its cards as they are now."""
+    booking = Booking(Bookings(connect(tmp_path / "slack.db")))
+    [message] = [m for m in Conversations(connect(tmp_path / "slack.db")).history(KEY) if m.cards]
+    return {"channel": "D1", "ts": "ts-1", "text": REPLY, "blocks": blocks_for_reply(REPLY, refresh(message.cards, booking, KEY))}
+
+
+async def test_a_confirm_click_books_once_redraws_the_card_without_buttons_and_says_the_outcome(tmp_path):
+    channel = proposing_channel(tmp_path)
+    proposal_id, ts = await propose(channel)
+    client = RecordingClient()
+    await channel.handle_decision("confirm", proposal_id, "T1", "U1", "D1", ts, client)
+    [trip] = store(tmp_path).trips(KEY)
+    *_, (_, outcome, _) = saved(tmp_path, KEY)
+    assert outcome.startswith(f"Booked. Confirmation {trip['confirmation_code']}.")
+    assert client.calls == [("chat_update", redrawn(tmp_path)), ("chat_postMessage", {"channel": "D1", "text": outcome})]
+    blocks = client.calls[0][1]["blocks"]
+    assert not any(b["type"] == "actions" for b in blocks)
+    assert f"Booked. Confirmation {trip['confirmation_code']}." in str(blocks)
+
+
+async def test_a_second_confirm_click_books_nothing_and_posts_nothing(tmp_path):
+    channel = proposing_channel(tmp_path)
+    proposal_id, ts = await propose(channel)
+    await channel.handle_decision("confirm", proposal_id, "T1", "U1", "D1", ts, RecordingClient())
+    before = saved(tmp_path, KEY)
+    client = RecordingClient()
+    await channel.handle_decision("confirm", proposal_id, "T1", "U1", "D1", ts, client)
+    assert client.calls == [("chat_update", redrawn(tmp_path))]
+    assert saved(tmp_path, KEY) == before
+    assert len(store(tmp_path).trips(KEY)) == 1
+
+
+async def test_a_cancel_click_cancels_redraws_and_says_so_once(tmp_path):
+    channel = proposing_channel(tmp_path)
+    proposal_id, ts = await propose(channel)
+    client = RecordingClient()
+    await channel.handle_decision("cancel", proposal_id, "T1", "U1", "D1", ts, client)
+    assert client.calls == [("chat_update", redrawn(tmp_path)), ("chat_postMessage", {"channel": "D1", "text": CANCELLED})]
+    assert "Cancelled." in str(client.calls[0][1]["blocks"])
+    assert not any(b["type"] == "actions" for b in client.calls[0][1]["blocks"])
+    again = RecordingClient()
+    await channel.handle_decision("cancel", proposal_id, "T1", "U1", "D1", ts, again)
+    assert [name for name, _ in again.calls] == ["chat_update"]
+    assert store(tmp_path).trips(KEY) == []
+    assert [text for _, text, _ in saved(tmp_path, KEY)].count(CANCELLED) == 1
+
+
+@pytest.mark.parametrize("action", ["confirm", "cancel"])
+@pytest.mark.parametrize(("team", "user"), [("T1", "U2"), ("T2", "U1")], ids=["another user", "same user id in another team"])
+async def test_a_click_by_anyone_else_books_nothing_and_reveals_nothing(tmp_path, action, team, user):
+    channel = proposing_channel(tmp_path)
+    proposal_id, ts = await propose(channel)
+    stolen, unknown = RecordingClient(), RecordingClient()
+    await channel.handle_decision(action, proposal_id, team, user, "D1", ts, stolen)
+    await channel.handle_decision(action, "no-such-proposal", team, user, "D1", ts, unknown)
+    assert stolen.calls == unknown.calls == [("chat_postEphemeral", {"channel": "D1", "user": user, "text": NOT_FOUND})]
+    assert store(tmp_path).proposal(KEY, proposal_id)["status"] == "pending"
+    assert store(tmp_path).trips(KEY) == [] and store(tmp_path).trips(f"slack:{team}:{user}") == []
+    assert saved(tmp_path, f"slack:{team}:{user}") == []
+
+
+async def test_a_proposal_with_no_stored_message_gets_its_outcome_as_a_new_message(tmp_path):
+    channel = make_channel(tmp_path, scripted("never").model)
+    booking = Booking(Bookings(connect(tmp_path / "slack.db")))
+    booking.remember_offers(KEY, HOTELS)
+    proposal_id = booking.propose_trip(KEY, hotel_offer_id=IN_POLICY_HOTEL).proposal.id
+    client = RecordingClient()
+    await channel.handle_decision("confirm", proposal_id, "T1", "U1", "D1", "ts-9", client)
+    [(_, outcome, _)] = saved(tmp_path, KEY)
+    assert outcome.startswith("Booked.")
+    assert client.calls == [("chat_postMessage", {"channel": "D1", "text": outcome})]
+
+
+async def test_a_slack_failure_on_a_click_does_not_raise_and_the_booking_stands(tmp_path, caplog):
+    channel = proposing_channel(tmp_path)
+    proposal_id, ts = await propose(channel)
+    await channel.handle_decision("confirm", proposal_id, "T1", "U1", "D1", ts, UpdateFailsClient())
+    assert len(store(tmp_path).trips(KEY)) == 1
+    assert any(record.exc_info for record in caplog.records)

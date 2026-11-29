@@ -91,8 +91,8 @@ class Runner:
     async def run_turn(self, key: str, text: str, on_event: OnEvent = _ignore) -> Reply:
         """Answer `text` in the conversation `key`. Returns the reply.
 
-        `key` identifies both the conversation and the user, e.g. "slack:U123".
-        It comes from the channel, never from the model.
+        `key` identifies the conversation and the user, and its prefix names
+        the channel, e.g. "slack:T1:U123". It comes from the channel, never from the model.
 
         The user's message is always saved for display. If anything fails, the
         user gets an apology, which is saved for display with status "error",
@@ -103,7 +103,9 @@ class Runner:
         """
         async with self._locks[key]:
             self._conversations.add_message(key, "user", text)
-            deps = Deps(user_id=key, catalog=self._catalog, booking=self._booking, today=self._today())
+            deps = Deps(
+                user_id=key, channel=key.split(":", 1)[0], catalog=self._catalog, booking=self._booking, today=self._today()
+            )
             history = self._conversations.context(key)
             try:
                 reply, new_messages, cards = "", [], []

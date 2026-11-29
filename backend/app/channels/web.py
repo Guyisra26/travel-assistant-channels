@@ -46,6 +46,7 @@ from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from app.assistant.cards import refresh
+from app.assistant.decisions import Decision, decide
 from app.assistant.runner import APOLOGY, CardReady, Reply, Runner, ToolCalled
 from app.config import Settings
 from app.services.booking import Booking
@@ -112,26 +113,21 @@ def create_app(runner: Runner, conversations: Conversations, booking: Booking, s
     @app.post("/api/proposals/{proposal_id}/confirm")
     async def confirm(request: Request, proposal_id: str) -> JSONResponse:
         """Book this browser's proposal. Confirming again changes nothing and returns the same card."""
-        key = _key(request)
-        outcome = booking.confirm(key, proposal_id)
-        return _decided(key, proposal_id, outcome.status, outcome.message, first_time=outcome.status == "confirmed")
+        return _decided(decide(booking, conversations, _key(request), proposal_id, "confirm"))
 
     @app.post("/api/proposals/{proposal_id}/cancel")
     async def cancel(request: Request, proposal_id: str) -> JSONResponse:
         """Cancel this browser's pending proposal. Cancelling again changes nothing."""
-        key = _key(request)
-        outcome = booking.cancel(key, proposal_id)
-        return _decided(key, proposal_id, outcome.status, outcome.message, first_time=outcome.status == "cancelled")
+        return _decided(decide(booking, conversations, _key(request), proposal_id, "cancel"))
 
-    def _decided(key: str, proposal_id: str, status: str, message: str, first_time: bool) -> JSONResponse:
-        """The response to a confirm or cancel. Only the first one saves a message to the conversation."""
+    def _decided(decision: Decision) -> JSONResponse:
+        """The response to a confirm or cancel. Only the first one saved a message to the conversation."""
+        status, message = decision.outcome.status, decision.outcome.message
         if status == "not_found":
             raise HTTPException(404, detail=message)
-        card = booking.card(key, proposal_id)
         if status == "not_pending":
-            return JSONResponse({"detail": message, "card": card}, status_code=409)
-        saved = conversations.add_message(key, "assistant", message) if first_time else None
-        return JSONResponse({"card": card, "message": asdict(saved) if saved else None})
+            return JSONResponse({"detail": message, "card": decision.card}, status_code=409)
+        return JSONResponse({"card": decision.card, "message": asdict(decision.message) if decision.message else None})
 
     @app.post("/api/conversation/new", status_code=204)
     async def new_conversation(request: Request) -> Response:

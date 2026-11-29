@@ -6,6 +6,7 @@ search without knowing how the catalog was built.
 
 from dataclasses import dataclass
 from datetime import date
+from typing import Literal
 
 from app.services.booking import Booking
 from app.services.catalog import Catalog
@@ -14,6 +15,7 @@ from app.services.catalog import Catalog
 @dataclass
 class Deps:
     user_id: str
+    channel: Literal["terminal", "web", "slack"]  # where the reply is shown, which decides how results are presented
     catalog: Catalog
     booking: Booking
     today: date

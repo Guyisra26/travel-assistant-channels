@@ -8,7 +8,7 @@ expired), so `refresh` rebuilds those cards from the database when shown again.
 
 from app.services.booking import Booking
 
-# Which tools produce a card, and of which kind. A new tool with a card is one more line here.
+# Which search tools produce a card of picks, and of which kind. A new search tool is one more line here.
 _KINDS = {
     "search_flights": "flight_picks",
     "search_hotels": "hotel_picks",
@@ -16,9 +16,13 @@ _KINDS = {
 
 
 def card_for(tool_name: str, content: object) -> dict | None:
-    """The card for one tool result, or None when the tool has no card or the result is not a list of picks."""
+    """The card for one tool result, or None when the tool has no card or its result has nothing to show."""
     if tool_name == "propose_trip":  # only a proposal that was made has a card; it was built by the booking service
         return content["proposal"] if isinstance(content, dict) and content.get("status") == "proposed" else None
+    if tool_name == "get_my_trips":  # no trips, no card
+        return {"kind": "trips", "trips": content} if isinstance(content, list) and content else None
+    if tool_name == "get_my_expenses":
+        return {"kind": "expenses", **content} if isinstance(content, dict) and content.get("expenses") else None
     kind = _KINDS.get(tool_name)
     if kind is None or not isinstance(content, list):
         return None

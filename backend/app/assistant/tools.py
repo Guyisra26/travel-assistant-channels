@@ -80,9 +80,9 @@ async def propose_trip(
 ) -> dict:
     """Propose a trip for the user to confirm. This does not book anything.
 
-    It creates a pending proposal, shown to the user with a Confirm button; only
-    the user's click books it. Give at least one offer id, exactly as it appears
-    in this conversation's search results.
+    It creates a pending proposal; only the user's own confirmation books it.
+    Give at least one offer id, exactly as it appears in this conversation's
+    search results.
 
     Returns status "proposed" (with the proposal), "needs_reason" (a soft policy
     violation: ask the user why, then call again with business_reason) or
@@ -113,3 +113,25 @@ async def propose_trip(
         "status": "blocked", "violations": violations,
         "next": "Tell the user which rule blocks this and offer an in-policy alternative.",
     }
+
+
+async def get_my_trips(ctx: RunContext[Deps]) -> list[dict]:
+    """The user's booked trips, newest first. Empty when they have none.
+
+    Each trip has its status ("booked", or "sent_for_review" when it waits for
+    manager review), confirmation_code, total_cents and currency, and the booked
+    outbound, return_flight and hotel offers (null when not part of the trip).
+    """
+    return ctx.deps.booking.trips(ctx.deps.user_id)
+
+
+async def get_my_expenses(ctx: RunContext[Deps]) -> dict:
+    """The user's expenses from booked trips: one per flight and per hotel stay, oldest first.
+
+    Returns {"expenses": [...], "total_cents": ..., "currency": ...}. Each
+    expense has its trip_id, description, amount_cents and currency. When the
+    expenses are in more than one currency there is no single total: currency is
+    null and total_cents is 0, so give a total per currency from the list.
+    With no expenses, the list is empty, total_cents is 0 and currency is null.
+    """
+    return ctx.deps.booking.expenses(ctx.deps.user_id)

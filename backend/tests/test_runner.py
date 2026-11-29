@@ -2,7 +2,7 @@ import asyncio
 from datetime import date
 
 import pytest
-from pydantic_ai.messages import ModelResponse, ToolCallPart
+from pydantic_ai.messages import ModelRequest, ModelResponse, ToolCallPart, ToolReturnPart
 
 from app.assistant.agent import build_agent
 from app.assistant.runner import APOLOGY, CardReady, Reply, Runner, ToolCalled
@@ -278,3 +278,79 @@ async def test_tools_run_on_the_event_loop_thread_so_the_database_is_never_used_
     reply = await runner.run_turn("slack:U1", "hotels in Berlin")
     assert reply.ok
     assert threads == [threading.get_ident()]
+
+
+# How the channel shows results, and how the user confirms
+
+BUTTON = "To book, the user clicks the Confirm button on the card."
+TYPE_CONFIRM = "To book, the user types `confirm`"
+
+
+@pytest.mark.parametrize(
+    ("key", "said", "not_said"),
+    [("web:u1", BUTTON, TYPE_CONFIRM), ("slack:T1:U1", BUTTON, TYPE_CONFIRM), ("terminal:dana", TYPE_CONFIRM, BUTTON)],
+)
+async def test_the_model_is_told_how_its_channel_shows_results_and_books(tmp_path, key, said, not_said):
+    script = scripted("hi")
+    await make_runner(tmp_path, script.model).run_turn(key, "hello")
+    [instructions] = script.instructions_seen
+    assert said in instructions
+    assert not_said not in instructions
+
+
+# The user's trips and expenses
+
+
+def tool_results(tmp_path, key: str) -> dict[str, object]:
+    """What each tool returned in this conversation, as saved in the model's context."""
+    return {
+        p.tool_name: p.content for m in stored(tmp_path).context(key) if isinstance(m, ModelRequest)
+        for p in m.parts if isinstance(p, ToolReturnPart)
+    }
+
+
+def book(booking: Booking, key: str, **offer_ids: str) -> str:
+    """Propose and confirm a trip of these offers for this user. Returns its confirmation code."""
+    catalog = Catalog(FallbackProvider())
+    offers = [p.offer for p in catalog.flights("Tel Aviv", "Berlin", date(2026, 12, 7))]
+    offers += [p.offer for p in catalog.hotels("Berlin", date(2026, 12, 7), date(2026, 12, 9))]
+    booking.remember_offers(key, offers)
+    return booking.confirm(key, booking.propose_trip(key, **offer_ids).proposal.id).trip.confirmation_code
+
+
+MY_TRIPS, MY_EXPENSES = ToolCallPart("get_my_trips", {}), ToolCallPart("get_my_expenses", {})
+
+
+async def test_with_nothing_booked_trips_and_expenses_are_empty_and_have_no_card(tmp_path):
+    book(booking_of(tmp_path), "web:bob", hotel_offer_id=in_policy_hotel_id())  # someone else's trip
+    reply = await make_runner(tmp_path, scripted(MY_TRIPS, MY_EXPENSES, "Nothing yet.").model).run_turn("web:u1", "my trips?")
+    assert reply == Reply("Nothing yet.", ok=True, cards=[])
+    assert tool_results(tmp_path, "web:u1") == {
+        "get_my_trips": [], "get_my_expenses": {"expenses": [], "total_cents": 0, "currency": None},
+    }
+
+
+async def test_after_confirms_my_trips_and_expenses_show_this_users_rows_newest_trip_first(tmp_path):
+    booking = booking_of(tmp_path)
+    hotel = in_policy_hotel_id()
+    flight = flight_picks()[0]["offer"]
+    hotel_total = next(p["offer"]["total_cents"] for p in hotel_picks() if p["offer"]["id"] == hotel)
+    bobs = book(booking, "web:bob", hotel_offer_id=hotel)
+    older = book(booking, "web:u1", hotel_offer_id=hotel)
+    newer = book(booking, "web:u1", flight_offer_id=flight["id"], hotel_offer_id=hotel)
+    seen = []
+    reply = await make_runner(tmp_path, scripted(MY_TRIPS, MY_EXPENSES, "Here they are.").model).run_turn(
+        "web:u1", "my trips and expenses?", seen.append
+    )
+    trips_card, expenses_card = reply.cards
+    assert [e.card for e in seen if isinstance(e, CardReady)] == reply.cards
+    assert trips_card == {"kind": "trips", "trips": tool_results(tmp_path, "web:u1")["get_my_trips"]}
+    assert [(t["confirmation_code"], t["status"], t["total_cents"]) for t in trips_card["trips"]] == [
+        (newer, "booked", flight["price_cents"] + hotel_total), (older, "booked", hotel_total),
+    ]
+    assert trips_card["trips"][0]["outbound"] == flight and trips_card["trips"][0]["hotel"]["id"] == hotel
+    assert expenses_card["kind"] == "expenses"
+    assert [e["amount_cents"] for e in expenses_card["expenses"]] == [hotel_total, flight["price_cents"], hotel_total]
+    assert (expenses_card["total_cents"], expenses_card["currency"]) == (flight["price_cents"] + 2 * hotel_total, "EUR")
+    assert bobs not in repr(reply.cards)
+    assert len({e["trip_id"] for e in expenses_card["expenses"]}) == 2

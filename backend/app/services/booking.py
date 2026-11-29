@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
-from app.domain.models import FlightOffer, HotelOffer, PolicyResult, Proposal, Trip, TripPlan
+from app.domain.models import Expense, FlightOffer, HotelOffer, PolicyResult, Proposal, Trip, TripPlan
 from app.domain.policy import check_flight, check_hotel, euros
 from app.storage.bookings import Bookings
 
@@ -255,6 +255,27 @@ class Booking:
                 for p in pending
             ]
         return "\n".join(lines)
+
+    def trips(self, user_id: str) -> list[dict]:
+        """This user's trips, newest first, each with the offers it booked (the stored snapshot)."""
+        return [
+            {**trip.model_dump(mode="json", exclude={"user_id", "plan"}), **trip.plan.model_dump(mode="json")}
+            for trip in map(_trip, reversed(self._store.trips(user_id)))
+        ]
+
+    def expenses(self, user_id: str) -> dict:
+        """This user's expenses, oldest first, and their total.
+
+        There is one total only when every expense is in one currency. Otherwise
+        (or with no expenses) currency is None and total_cents is 0: it adds up none of them.
+        """
+        expenses = [
+            Expense.model_validate(dict(row)).model_dump(mode="json", exclude={"user_id"}) for row in self._store.expenses(user_id)
+        ]
+        currencies = {e["currency"] for e in expenses}
+        currency = currencies.pop() if len(currencies) == 1 else None
+        total = sum(e["amount_cents"] for e in expenses) if currency else 0
+        return {"expenses": expenses, "total_cents": total, "currency": currency}
 
     def newest_pending(self, user_id: str) -> str | None:
         """The id of this user's newest proposal still pending in the table, or None."""

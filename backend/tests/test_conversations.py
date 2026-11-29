@@ -144,3 +144,15 @@ def test_a_turn_without_cards_has_an_empty_list_of_cards(tmp_path):
     store.add_message("slack:U1", "assistant", "sorry, that failed", status="error")
     store.save_turn("slack:U1", turn("hi", "hello"), "hello", [])
     assert [m.cards for m in store.history("slack:U1")] == [[], [], []]
+
+
+def test_the_message_with_a_proposal_is_found_in_its_own_conversation_only(tmp_path):
+    store = Conversations(connect(tmp_path / "m.db"))
+    proposal = {"kind": "trip_proposal", "proposal_id": "p_1", "status": "pending"}
+    store.save_turn("web:a", [], "Picks.", [{"kind": "hotel_picks", "picks": []}])
+    store.save_turn("web:a", [], "Proposed.", [{"kind": "hotel_picks", "picks": []}, proposal])
+    store.add_message("web:a", "assistant", "p_1 in the text is not a card")
+    found = store.message_with_proposal("web:a", "p_1")
+    assert (found.text, found.cards[1]) == ("Proposed.", proposal)
+    assert store.message_with_proposal("web:b", "p_1") is None
+    assert store.message_with_proposal("web:a", "pX1") is None  # an exact match, not a pattern

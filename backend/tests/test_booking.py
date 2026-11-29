@@ -381,3 +381,53 @@ def test_newest_pending_is_the_latest_proposal_still_pending(booking):
     booking.cancel(ALICE, newer)
     assert booking.newest_pending(ALICE) == older
     assert booking.newest_pending(BOB) is None
+
+
+# trips and expenses, as the model and the cards see them
+
+
+def test_trips_are_this_users_newest_first_with_their_snapshot(booking, clock):
+    hotel_only = booking.confirm(ALICE, booking.propose_trip(ALICE, hotel_offer_id=HOTEL.id).proposal.id).trip
+    clock.at = START + timedelta(minutes=5)
+    round_trip = booking.confirm(ALICE, propose_round_trip(booking)).trip
+    assert booking.trips(ALICE) == [
+        {
+            "id": round_trip.id, "status": "booked", "confirmation_code": round_trip.confirmation_code,
+            "total_cents": 47_000, "currency": "EUR",
+            "outbound": OUT.model_dump(mode="json"), "return_flight": BACK.model_dump(mode="json"),
+            "hotel": HOTEL.model_dump(mode="json"), "created_at": "2026-11-29T10:05:00Z",
+        },
+        {
+            "id": hotel_only.id, "status": "booked", "confirmation_code": hotel_only.confirmation_code,
+            "total_cents": 8_000, "currency": "EUR",
+            "outbound": None, "return_flight": None, "hotel": HOTEL.model_dump(mode="json"),
+            "created_at": "2026-11-29T10:00:00Z",
+        },
+    ]
+    assert booking.trips(BOB) == []
+
+
+def test_expenses_are_this_users_with_their_total(booking):
+    assert booking.expenses(ALICE) == {"expenses": [], "total_cents": 0, "currency": None}
+    trip = booking.confirm(ALICE, propose_round_trip(booking)).trip
+    assert booking.expenses(ALICE) == {
+        "expenses": [
+            {"id": e_id, "trip_id": trip.id, "description": description, "amount_cents": amount, "currency": "EUR",
+             "created_at": "2026-11-29T10:00:00Z"}
+            for e_id, (description, amount) in enumerate(
+                [("Flight TLV-BER, El Al LY 303", 21_000), ("Flight BER-TLV, El Al LY 304", 18_000),
+                 ("Hotel Budget House Berlin, 2 nights", 8_000)], start=1,
+            )
+        ],
+        "total_cents": 47_000,
+        "currency": "EUR",
+    }
+    assert booking.expenses(BOB) == {"expenses": [], "total_cents": 0, "currency": None}
+
+
+def test_expenses_in_two_currencies_have_no_single_total(booking):
+    booking.confirm(ALICE, booking.propose_trip(ALICE, hotel_offer_id=HOTEL.id).proposal.id)
+    booking.confirm(ALICE, booking.propose_trip(ALICE, hotel_offer_id=USD_HOTEL.id).proposal.id)
+    mixed = booking.expenses(ALICE)
+    assert [e["currency"] for e in mixed["expenses"]] == ["EUR", "USD"]
+    assert (mixed["total_cents"], mixed["currency"]) == (0, None)

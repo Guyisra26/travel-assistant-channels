@@ -18,7 +18,7 @@ TODAY = date(2026, 11, 29)
 
 def deps(booking: Booking | None = None) -> Deps:
     booking = booking or Booking(Bookings(connect(":memory:")))
-    return Deps(user_id="u1", catalog=Catalog(FallbackProvider()), booking=booking, today=TODAY)
+    return Deps(user_id="u1", channel="web", catalog=Catalog(FallbackProvider()), booking=booking, today=TODAY)
 
 
 def tool_returns(result) -> list[ToolReturnPart]:
@@ -40,10 +40,13 @@ def retry_prompts(result) -> list[str]:
 HOTELS_BERLIN = ToolCallPart("search_hotels", {"city": "Berlin", "check_in": "2026-12-07", "check_out": "2026-12-09"})
 
 
-async def test_agent_exposes_exactly_three_tools_and_none_executes():
+async def test_agent_exposes_exactly_five_tools_and_none_executes():
     script = scripted("hello")
     await build_agent(script.model).run("hi", deps=deps())
-    assert script.tool_names_seen == {"search_flights", "search_hotels", "propose_trip"}
+    assert script.tool_names_seen == {"search_flights", "search_hotels", "propose_trip", "get_my_trips", "get_my_expenses"}
+    # The user is never an argument: the two read tools take none at all.
+    assert script.tool_schemas_seen["get_my_trips"]["properties"] == {}
+    assert script.tool_schemas_seen["get_my_expenses"]["properties"] == {}
 
 
 async def test_propose_trip_takes_offer_ids_and_a_reason_and_no_user():
