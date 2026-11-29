@@ -27,7 +27,7 @@ def _require_not_past(field: str, day: date, today: date) -> None:
 
 
 def search_flights(ctx: RunContext[Deps], origin: str, destination: str, day: date) -> list[dict]:
-    """Search one-way flights on one day. Returns up to three picks: best overall, most convenient, cheapest.
+    """Search one-way flights on one day. Returns up to three labelled picks, each with a reason.
 
     Args:
         origin: City name or airport code the traveller leaves from, e.g. "Tel Aviv" or "TLV".
@@ -45,7 +45,7 @@ def search_flights(ctx: RunContext[Deps], origin: str, destination: str, day: da
 
 
 def search_hotels(ctx: RunContext[Deps], city: str, check_in: date, check_out: date) -> list[dict]:
-    """Search hotels in a city for a stay. Returns up to three picks: best overall, most convenient, cheapest.
+    """Search hotels in a city for a stay. Returns up to three labelled picks, each with a reason.
 
     Args:
         city: City name or airport code of the destination, e.g. "Berlin".

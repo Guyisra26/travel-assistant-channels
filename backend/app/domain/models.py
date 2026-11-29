@@ -9,7 +9,7 @@ from typing import Generic, Literal, TypeVar
 from pydantic import BaseModel, ConfigDict
 
 Source = Literal["live", "fallback"]
-PickLabel = Literal["best_overall", "most_convenient", "cheapest"]
+PickLabel = Literal["best_overall", "most_convenient", "cheapest", "alternative"]
 
 
 class Frozen(BaseModel):

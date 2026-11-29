@@ -47,6 +47,29 @@ async def run_turn(
     return reply, new_history
 
 
+APOLOGY = "Something went wrong on my side and I could not finish that. Nothing was lost; please try again."
+
+
+async def answer(
+    agent: Agent[Deps, str],
+    deps: Deps,
+    text: str,
+    history: list[ModelMessage],
+    on_tool: OnTool,
+) -> tuple[str, list[ModelMessage]]:
+    """run_turn, but a failure becomes a sentence instead of ending the conversation.
+
+    On failure the history is returned unchanged, so the failed turn leaves no
+    half-finished messages behind. (Naming each kind of failure comes in the
+    reliability milestone; this is the floor.)
+    """
+    try:
+        return await run_turn(agent, deps, text, history, on_tool)
+    except Exception as error:  # noqa: BLE001 - the terminal must survive any failure
+        print(f"      [error] {type(error).__name__}: {error}", file=sys.stderr)
+        return APOLOGY, history
+
+
 def _print_tool(name: str, args: dict) -> None:
     rendered = ", ".join(f"{key}={value!r}" for key, value in args.items())
     print(f"      [tool] {name}({rendered})")
@@ -71,7 +94,7 @@ async def main() -> int:
             break
         if not text:
             continue
-        reply, history = await run_turn(agent, deps, text, history, _print_tool)
+        reply, history = await answer(agent, deps, text, history, _print_tool)
         print(f"Ava:  {reply}\n")
     return 0
 

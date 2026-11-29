@@ -19,18 +19,11 @@ def test_same_query_twice_gives_identical_picks(catalog):
     assert catalog.flights("Tel Aviv", "Berlin", DAY) == catalog.flights("Tel Aviv", "Berlin", DAY)
 
 
-def test_three_distinct_labelled_picks(catalog):
+def test_three_distinct_picks_starting_with_best_overall(catalog):
     picks = catalog.flights("Tel Aviv", "Berlin", DAY)
-    assert [p.label for p in picks] == ["best_overall", "most_convenient", "cheapest"]
+    assert len(picks) == 3
+    assert picks[0].label == "best_overall"
     assert len({p.offer.id for p in picks}) == 3
-
-
-def test_no_offer_is_cheaper_than_the_cheapest_or_already_picked(catalog):
-    picks = catalog.hotels("Berlin", DAY, OUT)
-    all_offers = FallbackProvider().search_hotels("Berlin", DAY, OUT)
-    picked_before = {p.offer.id for p in picks[:2]}
-    cheapest = picks[2].offer
-    assert all(o.total_cents >= cheapest.total_cents for o in all_offers if o.id not in picked_before)
 
 
 def test_every_offer_is_marked_fallback_and_priced_in_cents(catalog):
@@ -46,10 +39,16 @@ def test_hotel_total_is_nightly_times_nights(catalog):
         assert p.offer.lat is not None
 
 
-def test_city_with_several_airports_searches_all(catalog):
-    picks = catalog.flights("London", "Berlin", DAY)
-    assert picks
-    assert all(p.offer.origin in {"LHR", "LGW", "STN"} for p in picks)
+def test_city_with_several_airports_searches_every_airport():
+    searched = []
+
+    class Recording(FallbackProvider):
+        def search_flights(self, origin, destination, day):
+            searched.append((origin, destination))
+            return super().search_flights(origin, destination, day)
+
+    Catalog(Recording()).flights("London", "Paris", DAY)
+    assert set(searched) == {(o, d) for o in ("LHR", "LGW", "STN") for d in ("CDG", "ORY")}
 
 
 def test_unknown_city_raises(catalog):
@@ -63,25 +62,48 @@ def test_different_days_give_different_flights(catalog):
     assert [p.offer.id for p in a] != [p.offer.id for p in b]
 
 
-@pytest.mark.parametrize("city", ["Berlin", "Paris", "Rome", "London", "New York", "Tel Aviv"])
-def test_hotel_reasons_never_claim_more_than_is_true(catalog, city):
-    all_offers = FallbackProvider().search_hotels(city, DAY, OUT)
-    lowest = min(o.total_cents for o in all_offers)
-    closest = min(o.distance_to_center_km for o in all_offers)
-    for p in catalog.hotels(city, DAY, OUT):
-        if "the lowest price" in p.reason:
-            assert p.offer.total_cents == lowest
-        if "the closest" in p.reason:
-            assert p.offer.distance_to_center_km == closest
+CITIES = ["Berlin", "Paris", "Rome", "London", "New York", "Tel Aviv", "Madrid", "Vienna", "Dubai", "Boston"]
+DAYS = [date(2026, 12, d) for d in range(7, 15)]
 
 
-@pytest.mark.parametrize("destination,code", [("Berlin", "BER"), ("Rome", "FCO"), ("Madrid", "MAD")])
-def test_flight_reasons_never_claim_more_than_is_true(catalog, destination, code):
-    all_offers = FallbackProvider().search_flights("TLV", code, DAY)
-    lowest = min(o.price_cents for o in all_offers)
-    shortest = min((o.stops, o.arrive_at - o.depart_at) for o in all_offers)
-    for p in catalog.flights("Tel Aviv", destination, DAY):
-        if "the lowest price" in p.reason:
-            assert p.offer.price_cents == lowest
-        if "the shortest trip" in p.reason:
-            assert (p.offer.stops, p.offer.arrive_at - p.offer.depart_at) == shortest
+def _label(picks, label):
+    return next((p for p in picks if p.label == label), None)
+
+
+@pytest.mark.parametrize("city", CITIES)
+def test_hotel_labels_are_true_of_all_offers(catalog, city):
+    for day in DAYS:
+        out = date(2026, 12, day.day + 2)
+        offers = FallbackProvider().search_hotels(city, day, out)
+        picks = catalog.hotels(city, day, out)
+        lowest = min(o.total_cents for o in offers)
+        closest = min(o.distance_to_center_km for o in offers)
+        best = picks[0]
+        cheapest, convenient = _label(picks, "cheapest"), _label(picks, "most_convenient")
+        # A label is only given to the true winner among ALL offers ...
+        assert cheapest is None or cheapest.offer.total_cents == lowest
+        assert convenient is None or convenient.offer.distance_to_center_km == closest
+        # ... and when the winner is already the best-overall pick, its reason says so.
+        assert cheapest is not None or "the lowest price" in best.reason
+        assert convenient is not None or "the closest" in best.reason
+        assert len({p.offer.id for p in picks}) == len(picks) == 3
+        assert len({o.name for o in offers}) == len(offers)  # no two hotels share a name
+
+
+@pytest.mark.parametrize("destination", [c for c in CITIES if c != "Tel Aviv"])
+def test_flight_labels_are_true_of_all_offers(catalog, destination):
+    from app.services import airports
+    for day in DAYS:
+        offers = [o for a in airports.resolve(destination) for o in FallbackProvider().search_flights("TLV", a.code, day)]
+        picks = catalog.flights("Tel Aviv", destination, day)
+        lowest = min(o.price_cents for o in offers)
+        shortest = min((o.stops, o.arrive_at - o.depart_at) for o in offers)
+        best = picks[0]
+        cheapest, convenient = _label(picks, "cheapest"), _label(picks, "most_convenient")
+        assert cheapest is None or cheapest.offer.price_cents == lowest
+        assert convenient is None or (convenient.offer.stops, convenient.offer.arrive_at - convenient.offer.depart_at) == shortest
+        assert cheapest is not None or "the lowest price" in best.reason
+        assert convenient is not None or "the shortest trip" in best.reason
+        # Nothing shown as "cheapest" costs more than another shown pick.
+        if cheapest is not None:
+            assert all(cheapest.offer.price_cents <= p.offer.price_cents for p in picks)

@@ -68,8 +68,10 @@ class FallbackProvider:
         rng = _rng("hotels", city_name)
         price_rng = _rng("hotel-prices", city_name, check_in.isoformat())
         offers = []
+        # Draw names without repeats, so no two hotels in a city share a name.
+        names = rng.sample([f"{first} {second}" for first in _HOTEL_FIRST for second in _HOTEL_SECOND], 10)
         for i in range(rng.randint(6, 10)):
-            name = f"{rng.choice(_HOTEL_FIRST)} {rng.choice(_HOTEL_SECOND)} {city_name}"
+            name = f"{names[i]} {city_name}"
             distance = round(rng.uniform(0.1, 4.0), 1)
             bearing = rng.uniform(0, 2 * math.pi)
             lat = center_lat + (distance / 111) * math.cos(bearing)

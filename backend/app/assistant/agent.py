@@ -23,6 +23,8 @@ def build_agent(model: Model | str | None = None) -> Agent[Deps, str]:
         deps_type=Deps,
         instructions=_INSTRUCTIONS,
         tools=[tools.search_flights, tools.search_hotels],
+        # How many times in a row a tool may reject the model's input before the turn fails.
+        retries=3,
     )
 
     @agent.instructions

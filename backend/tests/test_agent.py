@@ -52,7 +52,7 @@ async def test_model_calls_search_hotels_and_gets_three_fallback_picks():
     returned = tool_returns(result)[0].content
     assert len(returned) == 3
     assert all(p["offer"]["source"] == "fallback" for p in returned)
-    assert [p["label"] for p in returned] == ["best_overall", "most_convenient", "cheapest"]
+    assert returned[0]["label"] == "best_overall"
     assert result.output == "done"
 
 

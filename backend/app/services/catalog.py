@@ -1,6 +1,7 @@
 """Search, then narrow many offers down to three picks with a reason each.
 
-"Three picks, not three hundred": best overall, most convenient, cheapest.
+"Three picks, not three hundred": best overall, then the most convenient and the
+cheapest when they are different offers, then alternatives.
 The reasons are sentences built by code from the offer's own numbers, so the
 model has nothing to invent.
 """
@@ -35,12 +36,15 @@ def _three_picks(
     convenience: Callable[[OfferT], tuple],
     reasons: dict[str, Callable[[OfferT, bool, bool], str]],
 ) -> list[Pick[OfferT]]:
-    """Up to three distinct offers, in the order: best overall, most convenient, cheapest.
+    """Up to three distinct offers, each with a label that is true of ALL offers.
 
-    An offer can win only one label. So the pick labelled "cheapest" may be the
-    second-cheapest overall, when the cheapest one was already taken as best
-    overall. Each reason is therefore told whether its offer is truly the
-    cheapest and truly the most convenient of ALL offers, and must not claim more.
+    - "best_overall": the best balance of price and convenience. Always first.
+    - "most_convenient" / "cheapest": given only to the true winner. If the
+      winner is already the best-overall pick, no second offer gets the label;
+      the best-overall reason says "It is also the lowest price" instead.
+    - "alternative": fills the list up to three, in balance order.
+
+    So a pick labelled "cheapest" is never more expensive than another pick.
     """
     if not offers:
         return []
@@ -51,16 +55,29 @@ def _three_picks(
     by_balance = sorted(offers, key=lambda o: (price_rank[o.id] + convenience_rank[o.id], price(o), o.id))
     lowest_price, best_convenience = price(by_price[0]), convenience(by_convenience[0])
 
-    picks: list[Pick[OfferT]] = []
-    taken: set[str] = set()
-    for label, ordering in (("best_overall", by_balance), ("most_convenient", by_convenience), ("cheapest", by_price)):
-        choice = next((o for o in ordering if o.id not in taken), None)
-        if choice is None:
+    def pick(label: str, offer: OfferT) -> Pick[OfferT]:
+        is_cheapest = price(offer) == lowest_price
+        is_most_convenient = convenience(offer) == best_convenience
+        return Pick(label=label, reason=reasons[label](offer, is_cheapest, is_most_convenient), offer=offer)
+
+    best = by_balance[0]
+    picks = [pick("best_overall", best)]
+    taken = {best.id}
+    # The true winner of each criterion gets its label, unless an already-shown pick is just as good.
+    for label, winner, value in (
+        ("most_convenient", by_convenience[0], convenience),
+        ("cheapest", by_price[0], price),
+    ):
+        already_shown = any(value(p.offer) == value(winner) for p in picks)
+        if not already_shown:
+            picks.append(pick(label, winner))
+            taken.add(winner.id)
+    for offer in by_balance:
+        if len(picks) == 3:
             break
-        taken.add(choice.id)
-        is_cheapest = price(choice) == lowest_price
-        is_most_convenient = convenience(choice) == best_convenience
-        picks.append(Pick(label=label, reason=reasons[label](choice, is_cheapest, is_most_convenient), offer=choice))
+        if offer.id not in taken:
+            picks.append(pick("alternative", offer))
+            taken.add(offer.id)
     return picks
 
 
@@ -91,12 +108,9 @@ class Catalog:
                     f"{_euros(o.price_cents)}, {_stops(o)}, {_duration(o)}: the best balance of price and travel time."
                     + _also(cheap, conv, "the shortest trip")
                 ),
-                "most_convenient": lambda o, cheap, conv: (
-                    f"{_stops(o).capitalize()}, {_duration(o)}: " + ("the shortest trip." if conv else "the next shortest trip.")
-                ),
-                "cheapest": lambda o, cheap, conv: (
-                    f"{_euros(o.price_cents)}: " + ("the lowest price." if cheap else "the next lowest price.")
-                ),
+                "most_convenient": lambda o, cheap, conv: f"{_stops(o).capitalize()}, {_duration(o)}: the shortest trip.",
+                "cheapest": lambda o, cheap, conv: f"{_euros(o.price_cents)}: the lowest price.",
+                "alternative": lambda o, cheap, conv: f"{_euros(o.price_cents)}, {_stops(o)}, {_duration(o)}: another good balance.",
             },
         )
 
@@ -112,11 +126,10 @@ class Catalog:
                     f"{_euros(o.nightly_cents)} a night, {o.distance_to_center_km} km from the center, rated {o.rating}: "
                     "the best balance of price and location." + _also(cheap, conv, "the closest")
                 ),
-                "most_convenient": lambda o, cheap, conv: (
-                    f"{o.distance_to_center_km} km from the center: " + ("the closest." if conv else "the next closest.")
-                ),
-                "cheapest": lambda o, cheap, conv: (
-                    f"{_euros(o.nightly_cents)} a night: " + ("the lowest price." if cheap else "the next lowest price.")
+                "most_convenient": lambda o, cheap, conv: f"{o.distance_to_center_km} km from the center: the closest.",
+                "cheapest": lambda o, cheap, conv: f"{_euros(o.nightly_cents)} a night: the lowest price.",
+                "alternative": lambda o, cheap, conv: (
+                    f"{_euros(o.nightly_cents)} a night, {o.distance_to_center_km} km from the center, rated {o.rating}: another good balance."
                 ),
             },
         )
