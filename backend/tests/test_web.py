@@ -97,6 +97,11 @@ def test_health_returns_ok(tmp_path):
     assert response.json() == {"status": "ok"}
 
 
+def test_the_api_docs_are_not_served(tmp_path):
+    client = TestClient(make_app(tmp_path, scripted("hi").model))
+    assert [client.get(path).status_code for path in ("/docs", "/redoc", "/openapi.json")] == [404, 404, 404]
+
+
 def test_first_request_gets_an_id_cookie_and_later_requests_keep_it(tmp_path):
     client = TestClient(make_app(tmp_path, scripted("hi").model))
     first = client.get("/api/health")

@@ -60,7 +60,8 @@ COOKIE_MAX_AGE = 365 * 24 * 60 * 60  # one year, in seconds
 
 
 def create_app(runner: Runner, conversations: Conversations, booking: Booking, settings: Settings) -> FastAPI:
-    app = FastAPI()
+    # No /docs or /openapi.json: the API is for this project's own web page, not for the public.
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     # Turns still running. Holding each task here until it is done means a turn
     # finishes and is saved even after its browser has gone away.
     running: set[asyncio.Task] = set()

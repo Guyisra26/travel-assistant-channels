@@ -1,0 +1,25 @@
+# Render blueprint: one web service built from the Dockerfile, with a disk so the SQLite file survives deploys.
+services:
+  - type: web
+    name: travel-assistant
+    runtime: docker
+    plan: starter # a disk needs a paid plan
+    healthCheckPath: /api/health
+    disk:
+      name: data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: DATABASE_PATH
+        value: /data/app.db
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: MODEL_ID
+        value: anthropic:claude-opus-5-5
+      # Secrets: typed into Render's dashboard, never committed.
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: SLACK_BOT_TOKEN
+        sync: false
+      - key: SLACK_SIGNING_SECRET
+        sync: false
