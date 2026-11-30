@@ -35,7 +35,7 @@
 /* Cards follow the width of the chat column, not the window (container queries).
    Narrow: the pick's parts stack and price + Choose share the bottom row. Wide: one row. */
 .picks, .cq { container-type: inline-size; }
-.pick-body { display: grid; gap: 0.625rem; padding: 0.5rem 1rem 0.75rem; }
+.pick-body { display: grid; gap: 0.75rem; padding: 0.5rem 1rem 0.75rem; }
 .pick-action { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
 @container (min-width: 36rem) {
   /* Fixed side columns, so the timelines of the three picks line up under each other with or without a button. */

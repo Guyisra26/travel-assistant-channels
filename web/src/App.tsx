@@ -120,12 +120,12 @@ export default function App() {
   return (
     <div className="mx-auto flex h-dvh max-w-[45rem] flex-col">
       <header className="flex items-center justify-between gap-4 border-b border-rule px-4 py-3">
-        <h1 className="text-lg font-semibold">Travel assistant</h1>
+        <h1 className="text-lg font-medium">Travel assistant</h1>
         <button
           type="button"
           onClick={newConversation}
           disabled={busy}
-          className="min-h-11 rounded-md border border-rule bg-white px-3 text-sm font-semibold hover:border-muted disabled:opacity-40"
+          className="min-h-11 rounded-lg border border-rule bg-white px-3 text-sm font-medium hover:border-muted disabled:opacity-40"
         >
           New conversation
         </button>
@@ -134,7 +134,7 @@ export default function App() {
       <div ref={scroller} className="relative flex-1 overflow-y-auto px-4 py-6">
         {state.hasMore ? (
           <div className="mb-6 text-center">
-            <button type="button" onClick={loadEarlier} disabled={loadingEarlier} className="text-sm font-semibold text-route underline-offset-4 hover:underline disabled:opacity-40">
+            <button type="button" onClick={loadEarlier} disabled={loadingEarlier} className="text-sm font-medium text-route underline-offset-4 hover:underline disabled:opacity-40">
               {loadingEarlier ? 'Loading earlier messages' : 'Load earlier messages'}
             </button>
           </div>
@@ -143,7 +143,7 @@ export default function App() {
         {state.historyStatus === 'failed' ? (
           <p className="mb-6 text-sm text-muted">
             Earlier messages could not be loaded.{' '}
-            <button type="button" disabled={busy} className="font-semibold text-route underline disabled:opacity-40" onClick={() => loadLatest()}>
+            <button type="button" disabled={busy} className="font-medium text-route underline disabled:opacity-40" onClick={() => loadLatest()}>
               Try again
             </button>
           </p>
@@ -184,7 +184,7 @@ function EmptyState({ onPick }: { onPick: (text: string) => void }) {
       <p className="mt-2 text-muted">Ask for flights or hotels. Nothing is booked until you confirm it.</p>
       <div className="mt-5 flex flex-col items-start gap-2">
         {EXAMPLES.map((text) => (
-          <button key={text} type="button" onClick={() => onPick(text)} className="min-h-11 rounded-md border border-rule bg-white px-3 text-left hover:border-route">
+          <button key={text} type="button" onClick={() => onPick(text)} className="min-h-11 rounded-lg border border-rule bg-white px-3 text-left hover:border-route">
             {text}
           </button>
         ))}
@@ -207,7 +207,7 @@ export function MessageView({ message: m, answer = null, live = false, busy, onC
   }
   if (m.role === 'user') {
     return (
-      <li className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-lg bg-route-tint px-3 py-2">
+      <li className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-xl bg-route-tint px-3 py-2">
         <span className="sr-only">You: </span>
         {m.text}
       </li>
@@ -219,7 +219,7 @@ export function MessageView({ message: m, answer = null, live = false, busy, onC
       <li className={`border-l-2 pl-3 ${wait ? 'border-caution' : 'border-danger'}`}>
         <p className={wait ? 'text-caution' : 'text-danger'}>{m.text}</p>
         {onRetry ? (
-          <button type="button" onClick={onRetry} disabled={busy} className="mt-2 min-h-11 rounded-md border border-rule bg-white px-3 text-sm font-semibold hover:border-muted disabled:opacity-40">
+          <button type="button" onClick={onRetry} disabled={busy} className="mt-2 min-h-11 rounded-lg border border-rule bg-white px-3 text-sm font-medium hover:border-muted disabled:opacity-40">
             Try again
           </button>
         ) : null}
@@ -273,12 +273,12 @@ export function AwaitingView({ checking, onCheck }: { checking: boolean; onCheck
   return checking ? (
     <li role="status" className="flex items-center gap-2 text-muted">
       <span className="spinner" aria-hidden="true" />
-      The reply is still on its way.
+      The reply is still on its way
     </li>
   ) : (
     <li className="text-muted">
       The reply has not arrived yet. It may still come.{' '}
-      <button type="button" onClick={onCheck} className="font-semibold text-route underline">
+      <button type="button" onClick={onCheck} className="font-medium text-route underline">
         Check again
       </button>
     </li>
@@ -326,9 +326,9 @@ function Composer({ busy, onSend }: { busy: boolean; onSend: (text: string) => v
           submit();
         }}
         placeholder="Ask about flights or hotels"
-        className="composer w-full flex-1 resize-none rounded-md border border-rule bg-white px-3 py-2.5 placeholder:text-muted/70"
+        className="composer w-full flex-1 resize-none rounded-lg border border-rule bg-white px-3 py-2.5 placeholder:text-muted/70"
       />
-      <button type="submit" disabled={busy || !draft.trim()} className="min-h-11 rounded-md bg-route px-4 font-semibold text-white hover:bg-route-dark disabled:opacity-40">
+      <button type="submit" disabled={busy || !draft.trim()} className="min-h-11 rounded-lg bg-route px-4 font-medium text-white hover:bg-route-dark disabled:opacity-40">
         Send
       </button>
     </form>
