@@ -282,6 +282,27 @@ function HotelPick({ label, reason, offer: h, policy, action, sample, showDate }
 
 const expiryTime = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
 
+/** "in 29 min", "in 1 h 5 min", "in under a minute": time left is easier to judge than a clock time. */
+export function timeLeft(ms: number): string {
+  const minutes = Math.ceil(ms / 60_000);
+  if (ms < 60_000) return 'in under a minute';
+  if (minutes < 60) return `in ${minutes} min`;
+  const rest = minutes % 60;
+  return `in ${Math.floor(minutes / 60)} h${rest ? ` ${rest} min` : ''}`;
+}
+
+/** The pending proposal's deadline as time left; the exact local time is in the tooltip. */
+function Expiry({ at }: { at: string }) {
+  return (
+    <p className="text-xs text-muted">
+      <time dateTime={at} title={`Expires at ${expiryTime.format(new Date(at))}`}>
+        Expires {timeLeft(Date.parse(at) - Date.now())}
+      </time>
+      .
+    </p>
+  );
+}
+
 type Tone = 'route' | 'success' | 'caution' | 'danger' | 'muted';
 const TONES: Record<Tone, string> = {
   route: 'bg-route-tint text-route-dark',
@@ -374,7 +395,12 @@ function ProposalCard({ proposal: p, onDecide, disabled }: { proposal: TripPropo
     const left = Date.parse(p.expires_at) - Date.now();
     if (p.status !== 'pending' || left <= 0) return;
     const timer = setTimeout(redraw, Math.min(left + 250, 2 ** 31 - 1));
-    return () => clearTimeout(timer);
+    // ...and keep "Expires in N min" current while it waits.
+    const tick = setInterval(redraw, 20_000);
+    return () => {
+      clearTimeout(timer);
+      clearInterval(tick);
+    };
   }, [p.status, p.expires_at]);
   // The server marks a proposal expired after a while; grey it out here too once the time has passed.
   const status = p.status === 'pending' && Date.parse(p.expires_at) <= Date.now() ? 'expired' : p.status;
@@ -433,16 +459,22 @@ function ProposalCard({ proposal: p, onDecide, disabled }: { proposal: TripPropo
             </ul>
             {p.business_reason ? <p className="mt-1 text-ink">Your reason: {p.business_reason}</p> : null}
           </div>
+        ) : kind !== 'trip_cancellation' && !closed ? (
+          // Said out loud, not only implied by the absence of a warning: this is the moment the user commits.
+          <p className="mx-4 mb-3 flex items-center gap-1.5 text-xs font-medium text-success">
+            <CheckIcon />
+            Within travel policy
+          </p>
         ) : null}
 
         <div className="proposal-footer border-t border-rule px-4 py-3">
           {kind !== 'trip_cancellation' ? (
             <div>
               <LabelledAmount label={kind === 'flight_change' ? 'New trip total' : 'Total'} value={formatMoney(p.total_cents, p.currency)} struck={closed} />
-              {status === 'pending' ? <p className="text-xs text-muted">Expires at {expiryTime.format(new Date(p.expires_at))}.</p> : null}
+              {status === 'pending' ? <Expiry at={p.expires_at} /> : null}
             </div>
           ) : status === 'pending' ? (
-            <p className="text-xs text-muted">Expires at {expiryTime.format(new Date(p.expires_at))}.</p>
+            <Expiry at={p.expires_at} />
           ) : null}
           {status === 'pending' ? (
             <div className="proposal-buttons">

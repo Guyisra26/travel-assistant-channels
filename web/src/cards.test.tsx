@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { CardView, proposalChip, tripChip } from './cards';
+import { CardView, proposalChip, timeLeft, tripChip } from './cards';
 import type { Card } from './types';
 
 const render = (card: unknown, choose: { answer?: string | null; live?: boolean } = {}) =>
@@ -43,6 +43,12 @@ describe('CardView', () => {
 
   it('has no Choose buttons in an older reply the user did not choose from', () => {
     expect(render(picks, { live: false, answer: 'Something else' })).not.toContain('>Choose<');
+  });
+
+  it('says a proposal within policy is within policy, and when it expires as time left', () => {
+    const html = render(proposal({ expires_at: new Date(Date.now() + 29 * 60_000 + 5_000).toISOString() }));
+    expect(html).toContain('Within travel policy');
+    expect(html).toContain('Expires in 30 min');
   });
 
   it('reads a stored proposal with no proposal_kind as a booking', () => {
@@ -119,5 +125,13 @@ describe('proposalChip', () => {
   it('marks a cancelled trip red, not only grey', () => {
     expect(tripChip('cancelled')).toEqual({ label: 'Cancelled', tone: 'danger' });
     expect(tripChip('booked').tone).toBe('success');
+  });
+});
+
+describe('timeLeft', () => {
+  it('rounds up to whole minutes and switches to hours past an hour', () => {
+    expect([timeLeft(30_000), timeLeft(29 * 60_000), timeLeft(28 * 60_000 + 1), timeLeft(65 * 60_000), timeLeft(120 * 60_000)]).toEqual([
+      'in under a minute', 'in 29 min', 'in 29 min', 'in 1 h 5 min', 'in 2 h',
+    ]);
   });
 });
