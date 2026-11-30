@@ -6,13 +6,14 @@ Money is always integer cents plus a currency code, never a float.
 from datetime import date, datetime
 from typing import Generic, Literal, TypeVar
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, computed_field, model_validator
 
 Source = Literal["live", "fallback"]
 PickLabel = Literal["best_overall", "most_convenient", "cheapest", "alternative"]
 
 
 class Frozen(BaseModel):
+    # Unknown keys are ignored (pydantic's default): stored JSON with or without a computed field still loads.
     model_config = ConfigDict(frozen=True)
 
 
@@ -46,6 +47,13 @@ class FlightOffer(Frozen):
         if self.arrive_at <= self.depart_at:
             raise ValueError("arrive_at must be after depart_at")
         return self
+
+    @computed_field
+    @property
+    def duration_minutes(self) -> int:
+        """arrive_at minus depart_at. Computed, so every dump shows it and no stored row needs it."""
+        # shortcut: assumes both times are on one clock (true of fallback offers); use zoned times once offers carry them.
+        return int((self.arrive_at - self.depart_at).total_seconds() // 60)
 
 
 class HotelOffer(Frozen):

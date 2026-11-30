@@ -20,12 +20,13 @@ import sqlite3
 import string
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal
 
 from app.domain.models import Expense, FlightChange, FlightOffer, HotelOffer, PolicyResult, Proposal, Trip, TripPlan
 from app.domain.policy import check_flight, check_hotel, euros
 from app.services import airports
+from app.services.airports import UnknownLocation
 from app.storage.bookings import Bookings
 
 PROPOSAL_TTL = timedelta(minutes=30)
@@ -150,6 +151,41 @@ def _check_order(plan: TripPlan, advice: str | None = None) -> None:
             f"The hotel's check-out {hotel.check_out} is after the return flight ({back.depart_at:%Y-%m-%d}). "
             + (advice or "Search hotels for the dates of the flights and use an id from the results.")
         )
+
+
+def _city(code: str) -> str:
+    try:
+        return airports.city_of(code)
+    except UnknownLocation:  # a live provider may fly to an airport we have no city for
+        return code
+
+
+def trip_title(plan: TripPlan) -> str:
+    """"Tel Aviv to Berlin" from the first flight; with no flight, the hotel's city."""
+    if flight := plan.outbound or plan.return_flight:
+        return f"{_city(flight.origin)} to {_city(flight.destination)}"
+    return plan.hotel.city
+
+
+def trip_dates(plan: TripPlan) -> str:
+    """From the first departure to the return's departure, else the hotel's check-out: "8–11 Dec 2026"."""
+    flight = plan.outbound or plan.return_flight
+    start = flight.depart_at.date() if flight else plan.hotel.check_in
+    if plan.return_flight:
+        end = plan.return_flight.depart_at.date()
+    else:
+        end = plan.hotel.check_out if plan.hotel else start
+    return _date_range(start, end)
+
+
+def _date_range(start: date, end: date) -> str:
+    if start == end:
+        return f"{start.day} {start:%b %Y}"
+    if (start.year, start.month) == (end.year, end.month):
+        return f"{start.day}–{end.day} {end:%b %Y}"
+    if start.year == end.year:
+        return f"{start.day} {start:%b} – {end.day} {end:%b %Y}"
+    return f"{start.day} {start:%b %Y} – {end.day} {end:%b %Y}"
 
 
 def _offer_ids(plan: TripPlan) -> tuple[str | None, ...]:
@@ -387,6 +423,8 @@ class Booking:
             "difference_cents": _difference(proposal),
             "changed_leg": proposal.change.leg if proposal.change else None,
             "previous_flight": proposal.change.previous.model_dump(mode="json") if proposal.change else None,
+            "title": trip_title(proposal.plan),
+            "dates": trip_dates(proposal.plan),
         }
 
     def state_for(self, user_id: str) -> str:
@@ -413,7 +451,10 @@ class Booking:
     def trips(self, user_id: str) -> list[dict]:
         """This user's trips, newest first, each with the offers it booked (the stored snapshot)."""
         return [
-            {**trip.model_dump(mode="json", exclude={"user_id", "plan"}), **trip.plan.model_dump(mode="json")}
+            {
+                **trip.model_dump(mode="json", exclude={"user_id", "plan"}), **trip.plan.model_dump(mode="json"),
+                "title": trip_title(trip.plan), "dates": trip_dates(trip.plan),
+            }
             for trip in map(_trip, reversed(self._store.trips(user_id)))
         ]
 

@@ -2,8 +2,9 @@
 
 "Three picks, not three hundred": best overall, then the most convenient and the
 cheapest when they are different offers, then alternatives.
-The reasons are sentences built by code from the offer's own numbers, so the
-model has nothing to invent.
+The reasons are sentences built by code from how the offer compares with the
+others, so the model has nothing to invent. They hold no numbers: the card
+shows those right next to them.
 """
 
 from collections.abc import Callable
@@ -17,19 +18,6 @@ from app.services.providers.base import SearchProvider
 OfferT = TypeVar("OfferT", FlightOffer, HotelOffer)
 
 
-def _euros(cents: int) -> str:
-    return f"€{cents // 100}"
-
-
-def _duration(offer: FlightOffer) -> str:
-    minutes = int((offer.arrive_at - offer.depart_at).total_seconds() // 60)
-    return f"{minutes // 60}h {minutes % 60:02d}m"
-
-
-def _stops(offer: FlightOffer) -> str:
-    return "nonstop" if offer.stops == 0 else f"{offer.stops} stop{'s' if offer.stops > 1 else ''}"
-
-
 def _three_picks(
     offers: list[OfferT],
     price: Callable[[OfferT], float],
@@ -41,7 +29,7 @@ def _three_picks(
     - "best_overall": the best balance of price and convenience. Always first.
     - "most_convenient" / "cheapest": given only to the true winner. If the
       winner is already the best-overall pick, no second offer gets the label;
-      the best-overall reason says "It is also the lowest price" instead.
+      the best-overall reason says "Also the lowest price" instead.
     - "alternative": fills the list up to three, in balance order.
 
     So a pick labelled "cheapest" is never more expensive than another pick.
@@ -83,7 +71,7 @@ def _three_picks(
 
 def _also(is_cheapest: bool, is_most_convenient: bool, convenient_words: str) -> str:
     extras = [w for w, yes in (("the lowest price", is_cheapest), (convenient_words, is_most_convenient)) if yes]
-    return f" It is also {' and '.join(extras)}." if extras else ""
+    return f" Also {' and '.join(extras)}." if extras else ""
 
 
 class Catalog:
@@ -105,12 +93,11 @@ class Catalog:
             convenience=lambda o: (o.stops, o.arrive_at - o.depart_at),
             reasons={
                 "best_overall": lambda o, cheap, conv: (
-                    f"{_euros(o.price_cents)}, {_stops(o)}, {_duration(o)}: the best balance of price and travel time."
-                    + _also(cheap, conv, "the shortest trip")
+                    "Best balance of price and travel time." + _also(cheap, conv, "the shortest trip")
                 ),
-                "most_convenient": lambda o, cheap, conv: f"{_stops(o).capitalize()}, {_duration(o)}: the shortest trip.",
-                "cheapest": lambda o, cheap, conv: f"{_euros(o.price_cents)}: the lowest price.",
-                "alternative": lambda o, cheap, conv: f"{_euros(o.price_cents)}, {_stops(o)}, {_duration(o)}: another good balance.",
+                "most_convenient": lambda o, cheap, conv: "Shortest trip.",
+                "cheapest": lambda o, cheap, conv: "Lowest price.",
+                "alternative": lambda o, cheap, conv: "Another good balance of price and travel time.",
             },
         )
 
@@ -123,13 +110,10 @@ class Catalog:
             convenience=lambda o: (o.distance_to_center_km,),
             reasons={
                 "best_overall": lambda o, cheap, conv: (
-                    f"{_euros(o.nightly_cents)} a night, {o.distance_to_center_km} km from the center, rated {o.rating}: "
-                    "the best balance of price and location." + _also(cheap, conv, "the closest")
+                    "Best balance of price and location." + _also(cheap, conv, "the closest to the center")
                 ),
-                "most_convenient": lambda o, cheap, conv: f"{o.distance_to_center_km} km from the center: the closest.",
-                "cheapest": lambda o, cheap, conv: f"{_euros(o.nightly_cents)} a night: the lowest price.",
-                "alternative": lambda o, cheap, conv: (
-                    f"{_euros(o.nightly_cents)} a night, {o.distance_to_center_km} km from the center, rated {o.rating}: another good balance."
-                ),
+                "most_convenient": lambda o, cheap, conv: "Closest to the center.",
+                "cheapest": lambda o, cheap, conv: "Lowest price.",
+                "alternative": lambda o, cheap, conv: "Another good balance of price and location.",
             },
         )

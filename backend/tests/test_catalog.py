@@ -79,6 +79,26 @@ def _label(picks, label):
     return next((p for p in picks if p.label == label), None)
 
 
+def _best(balance: str, closest: str) -> set[str]:
+    return {f"Best balance of price and {balance}.{also}" for also in
+            ("", " Also the lowest price.", f" Also the {closest}.", f" Also the lowest price and the {closest}.")}
+
+
+# Every sentence each label may have: only the why, never a number the card already shows.
+FLIGHT_REASONS = {
+    "best_overall": _best("travel time", "shortest trip"),
+    "most_convenient": {"Shortest trip."},
+    "cheapest": {"Lowest price."},
+    "alternative": {"Another good balance of price and travel time."},
+}
+HOTEL_REASONS = {
+    "best_overall": _best("location", "closest to the center"),
+    "most_convenient": {"Closest to the center."},
+    "cheapest": {"Lowest price."},
+    "alternative": {"Another good balance of price and location."},
+}
+
+
 @pytest.mark.parametrize("city", CITIES)
 def test_hotel_labels_are_true_of_all_offers(catalog, city):
     for day in DAYS:
@@ -97,6 +117,7 @@ def test_hotel_labels_are_true_of_all_offers(catalog, city):
         assert convenient is not None or "the closest" in best.reason
         assert len({p.offer.id for p in picks}) == len(picks) == 3
         assert len({o.name for o in offers}) == len(offers)  # no two hotels share a name
+        assert all(p.reason in HOTEL_REASONS[p.label] for p in picks), [p.reason for p in picks]
 
 
 @pytest.mark.parametrize("destination", [c for c in CITIES if c != "Tel Aviv"])
@@ -116,3 +137,4 @@ def test_flight_labels_are_true_of_all_offers(catalog, destination):
         # Nothing shown as "cheapest" costs more than another shown pick.
         if cheapest is not None:
             assert all(cheapest.offer.price_cents <= p.offer.price_cents for p in picks)
+        assert all(p.reason in FLIGHT_REASONS[p.label] for p in picks), [p.reason for p in picks]

@@ -33,3 +33,17 @@ def test_a_flight_that_does_not_land_after_it_departs_is_invalid(arrive_at):
 def test_a_flight_whose_two_times_differ_in_time_zone_awareness_is_invalid(depart_at, arrive_at):
     with pytest.raises(ValidationError, match="both have a time zone or neither"):
         flight(arrive_at, depart_at)
+
+
+def test_a_flight_knows_how_long_it_takes_and_shows_it():
+    offer = flight(DEPART + timedelta(hours=4, minutes=41))
+    assert offer.duration_minutes == 281
+    assert offer.model_dump(mode="json")["duration_minutes"] == 281
+
+
+def test_stored_flight_json_loads_with_or_without_the_duration():
+    offer = flight(DEPART + timedelta(hours=4))
+    old = offer.model_dump(mode="json")
+    del old["duration_minutes"]  # a row stored before the duration existed
+    assert FlightOffer.model_validate_json(offer.model_dump_json()) == offer
+    assert FlightOffer.model_validate(old) == offer
