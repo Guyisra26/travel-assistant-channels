@@ -66,6 +66,15 @@ CITIES = ["Berlin", "Paris", "Rome", "London", "New York", "Tel Aviv", "Madrid",
 DAYS = [date(2026, 12, d) for d in range(7, 15)]
 
 
+def test_every_generated_flight_lands_after_it_departs_in_naive_local_time():
+    for city in [c for c in CITIES if c != "Tel Aviv"]:
+        for origin, destination in (("Tel Aviv", city), (city, "Tel Aviv")):
+            for day in DAYS:
+                for offer in FallbackProvider().search_flights(origin, destination, day):
+                    assert offer.arrive_at > offer.depart_at
+                    assert offer.depart_at.tzinfo is None and offer.arrive_at.tzinfo is None
+
+
 def _label(picks, label):
     return next((p for p in picks if p.label == label), None)
 

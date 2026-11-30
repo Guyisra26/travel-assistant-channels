@@ -6,7 +6,7 @@ Money is always integer cents plus a currency code, never a float.
 from datetime import date, datetime
 from typing import Generic, Literal, TypeVar
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
 
 Source = Literal["live", "fallback"]
 PickLabel = Literal["best_overall", "most_convenient", "cheapest", "alternative"]
@@ -37,6 +37,15 @@ class FlightOffer(Frozen):
     price_cents: int
     currency: str
     source: Source
+
+    @model_validator(mode="after")
+    def _lands_after_it_departs(self) -> "FlightOffer":
+        # Checked first: comparing a time that has a zone with one that has none raises TypeError, not a validation error.
+        if (self.depart_at.tzinfo is None) != (self.arrive_at.tzinfo is None):
+            raise ValueError("depart_at and arrive_at must both have a time zone or neither")
+        if self.arrive_at <= self.depart_at:
+            raise ValueError("arrive_at must be after depart_at")
+        return self
 
 
 class HotelOffer(Frozen):
