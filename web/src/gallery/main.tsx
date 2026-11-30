@@ -3,7 +3,7 @@
 // its fixtures never reach dist/ (checked after each build: no fixture string may appear there).
 import { StrictMode, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { AwaitingView, MessageView, RunView } from '../App';
+import { AwaitingView, HistoryLoading, MessageView, RunView } from '../App';
 import { CardView, flightChoice, hotelChoice, type Decide } from '../cards';
 import type { Card } from '../types';
 import * as F from './fixtures';
@@ -95,6 +95,9 @@ function Gallery() {
             <Labelled label="Run: slow (25 s)" as="li">
               <ol><RunView run={{ tool: 'search_flights', startedAt: now - 25_000, cards: [], text: '' }} /></ol>
             </Labelled>
+            <Labelled label="History loading" as="li">
+              <HistoryLoading />
+            </Labelled>
             <Labelled label="Reply still on its way" as="li">
               <ol><AwaitingView checking onCheck={() => {}} /></ol>
             </Labelled>
@@ -108,7 +111,7 @@ function Gallery() {
             </Labelled>
             <Labelled label="Rate limit, last message" as="li">
               <ol>
-                <MessageView message={{ id: 'e2', role: 'assistant', text: F.RATE_LIMIT_TEXT, status: 'error', cards: [] }} busy={false} onChoose={choose} onDecide={decide} onRetry={() => {}} />
+                <MessageView message={{ id: 'e2', role: 'assistant', text: F.RATE_LIMIT_TEXT, status: 'error', cards: [] }} busy={false} onChoose={choose} onDecide={decide} onRetry={null} />
               </ol>
             </Labelled>
             <Labelled label="A turn: user, reply, cards" as="li">

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReplyLost, streamChat } from './api';
-import { chatReducer, initialState, pickState, retryText, type ChatState, type Message } from './chat';
+import { chatReducer, initialState, pickState, retryText, TOO_FAST, type ChatState, type Message } from './chat';
 import { carrierCode, daysBetween, formatDuration, formatMoney, clockTime } from './format';
 import { createSseParser } from './sse';
 import type { AguiEvent, Card, ServerMessage } from './types';
@@ -158,5 +158,12 @@ describe('format', () => {
 
   it('reads the airline code from a flight number with or without a space', () => {
     expect([carrierCode('LY 2371'), carrierCode('lh691')]).toEqual(['LY', 'LH']);
+  });
+});
+
+describe('retryText', () => {
+  it('offers no resend for the rate-limit reply: sending again at once would only repeat it', () => {
+    const messages: Message[] = [{ id: '1', role: 'user', text: 'Fly to Berlin' }, { id: '2', role: 'assistant', text: TOO_FAST, status: 'error', cards: [] }];
+    expect(retryText(messages)).toBeNull();
   });
 });

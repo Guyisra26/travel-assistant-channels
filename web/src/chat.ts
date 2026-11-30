@@ -95,10 +95,13 @@ function finish(state: ChatState, run: Run, text: string, status: 'ok' | 'error'
   return { ...state, messages: [...state.messages, reply], run: null };
 }
 
+/** The server's reply past its rate limit (backend runner.TOO_FAST). Sending again at once would only repeat it. */
+export const TOO_FAST = 'You are sending messages too fast. Please wait a minute and try again.';
+
 /** The text to send again after a failed turn: the user message right before the last reply, if that reply failed. */
 export function retryText(messages: Message[]): string | null {
   const last = messages.at(-1);
-  if (last?.role !== 'assistant' || last.status !== 'error') return null;
+  if (last?.role !== 'assistant' || last.status !== 'error' || last.text === TOO_FAST) return null;
   const user = messages.findLast((m) => m.role === 'user');
   return user?.role === 'user' ? user.text : null;
 }
