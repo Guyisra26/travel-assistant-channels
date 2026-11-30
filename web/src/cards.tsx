@@ -285,6 +285,16 @@ const Label = ({ text: [long, short] }: { text: [string, string] }) => (
   </>
 );
 
+/** A small label and its amount on one baseline, with a real gap between them (not a trailing space). */
+function LabelledAmount({ label, value, struck, className = '' }: { label: string; value: string; struck: boolean; className?: string }) {
+  return (
+    <p className={`flex items-baseline gap-2 ${className}`}>
+      <span className="text-xs text-muted">{label}</span>
+      <span className={`${HERO_PRICE} ${struck ? 'line-through' : ''}`}>{value}</span>
+    </p>
+  );
+}
+
 /** "+€40" or "-€25": a fare difference always shows its sign. */
 const signedMoney = (cents: number, currency: string) => `${cents > 0 ? '+' : ''}${formatMoney(cents, currency)}`;
 
@@ -311,7 +321,6 @@ function ProposalCard({ proposal: p, onDecide, disabled }: { proposal: TripPropo
   const words = WORDING[kind];
   const sample = [p.outbound, p.return_flight, p.hotel, p.previous_flight].some((offer) => offer?.source === 'fallback');
   const closed = status === 'cancelled' || status === 'expired';
-  const strike = closed ? 'line-through' : '';
   const eyebrow = `${words.eyebrow}${kind !== 'trip' && p.trip_id != null ? `, trip ${p.trip_id}` : ''}`;
   const refund = p.difference_cents != null ? -p.difference_cents : p.total_cents;
 
@@ -337,16 +346,10 @@ function ProposalCard({ proposal: p, onDecide, disabled }: { proposal: TripPropo
             </div>
           </div>
           {kind === 'flight_change' && p.difference_cents != null ? (
-            <p className="mt-2">
-              <span className="text-xs text-muted">Fare difference </span>
-              <span className={`${HERO_PRICE} ${strike}`}>{signedMoney(p.difference_cents, p.currency)}</span>
-            </p>
+            <LabelledAmount className="mt-2" label="Fare difference" value={signedMoney(p.difference_cents, p.currency)} struck={closed} />
           ) : null}
           {kind === 'trip_cancellation' ? (
-            <p className="mt-2">
-              <span className="text-xs text-muted">Refund </span>
-              <span className={`${HERO_PRICE} ${strike}`}>{formatMoney(refund, p.currency)}</span>
-            </p>
+            <LabelledAmount className="mt-2" label="Refund" value={formatMoney(refund, p.currency)} struck={closed} />
           ) : null}
         </header>
 
@@ -373,8 +376,7 @@ function ProposalCard({ proposal: p, onDecide, disabled }: { proposal: TripPropo
         <div className="proposal-footer border-t border-rule px-4 py-3">
           {kind !== 'trip_cancellation' ? (
             <div>
-              <span className="text-xs text-muted">{kind === 'flight_change' ? 'New trip total ' : 'Total '}</span>
-              <span className={`${HERO_PRICE} ${strike}`}>{formatMoney(p.total_cents, p.currency)}</span>
+              <LabelledAmount label={kind === 'flight_change' ? 'New trip total' : 'Total'} value={formatMoney(p.total_cents, p.currency)} struck={closed} />
               {status === 'pending' ? <p className="text-xs text-muted">Expires at {expiryTime.format(new Date(p.expires_at))}.</p> : null}
             </div>
           ) : status === 'pending' ? (
