@@ -114,8 +114,10 @@ async def test_model_calls_search_flights_and_gets_picks():
 
 async def test_each_pick_carries_the_policy_code_decided():
     flights = ToolCallPart("search_flights", {"origin": "Tel Aviv", "destination": "Berlin", "day": "2026-12-07"})
-    result = await build_agent(scripted(flights, HOTELS_BERLIN, "done").model).run("flights and hotels", deps=deps())
-    flight_picks, hotel_picks = (r.content for r in tool_returns(result))
+    flight_picks, hotel_picks = [  # one search per turn, so one run each
+        tool_returns(await build_agent(scripted(call, "done").model).run("search", deps=deps()))[0].content
+        for call in (flights, HOTELS_BERLIN)
+    ]
     for pick in flight_picks:
         assert set(pick) == {"label", "reason", "offer", "policy"}
         assert pick["policy"] == check_flight(FlightOffer.model_validate(pick["offer"])).model_dump()

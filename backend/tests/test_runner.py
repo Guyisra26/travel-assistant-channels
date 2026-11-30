@@ -6,6 +6,7 @@ from pydantic_ai.messages import ModelRequest, ModelResponse, ToolCallPart, Tool
 
 from app.assistant.agent import build_agent
 from app.assistant.runner import APOLOGY, TOO_FAST, CardReady, Reply, Runner, ToolCalled
+from app.assistant.tools import SECOND_SEARCH
 from app.domain.policy import check_flight, check_hotel
 from app.services.booking import Booking
 from app.services.catalog import Catalog
@@ -89,13 +90,46 @@ async def test_a_rejected_tool_call_yields_no_card(tmp_path, call):
     assert reply == Reply("Which one did you mean?", ok=True, cards=[])
 
 
-async def test_two_searches_in_one_turn_yield_two_cards_in_order(tmp_path):
-    script = scripted(ToolCallPart("search_flights", FLIGHT_ARGS), ToolCallPart("search_hotels", HOTEL_ARGS), "Both.")
+# One step of the trip per message: the outbound flight, then the return flight, then the hotel.
+OUTBOUND = ToolCallPart("search_flights", FLIGHT_ARGS)
+RETURN = ToolCallPart("search_flights", {"origin": "Berlin", "destination": "Tel Aviv", "day": "2026-12-09"})
+HOTEL = ToolCallPart("search_hotels", HOTEL_ARGS)
+
+
+def refusals_seen(script) -> list[str]:
+    """What the model was shown for the tool calls that did not run, in its last request."""
+    return [p.content for m in script.messages_seen[-1] if isinstance(m, ModelRequest) for p in m.parts
+            if isinstance(p, ToolReturnPart) and p.outcome != "success"]
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [([OUTBOUND, RETURN],), ([OUTBOUND, RETURN, HOTEL],), (OUTBOUND, RETURN)],
+    ids=["two at once", "three at once", "one after the other"],
+)
+async def test_only_the_first_search_of_a_turn_runs_and_the_turn_ends_normally(tmp_path, steps):
+    script = scripted(*steps, "Which outbound flight?")
     seen = []
-    reply = await make_runner(tmp_path, script.model).run_turn("slack:U1", "flights and a hotel", seen.append)
-    flights, hotels = {"kind": "flight_picks", "picks": flight_picks()}, {"kind": "hotel_picks", "picks": hotel_picks()}
-    assert reply.cards == [flights, hotels]
-    assert [e.card for e in seen if isinstance(e, CardReady)] == [flights, hotels]
+    reply = await make_runner(tmp_path, script.model).run_turn("web:u1", "out on the 7th, back on the 9th, and a hotel", seen.append)
+    flights = {"kind": "flight_picks", "picks": flight_picks()}
+    assert reply == Reply("Which outbound flight?", ok=True, cards=[flights])
+    assert [e.card for e in seen if isinstance(e, CardReady)] == [flights]
+    searches = sum(len(s) if isinstance(s, list) else 1 for s in steps)
+    assert refusals_seen(script) == [SECOND_SEARCH] * (searches - 1)
+
+
+def test_the_refusal_tells_the_model_what_to_do_next():
+    assert "ask the user to choose one" in SECOND_SEARCH
+    assert "search the next step only after they chose" in SECOND_SEARCH
+
+
+async def test_each_turn_may_search_once(tmp_path):
+    script = scripted(OUTBOUND, "Which outbound flight?", RETURN, "Which return flight?")
+    runner = make_runner(tmp_path, script.model)
+    first = await runner.run_turn("web:u1", "out on the 7th, back on the 9th")
+    second = await runner.run_turn("web:u1", "the first one")
+    assert [c["kind"] for c in first.cards] == [c["kind"] for c in second.cards] == ["flight_picks"]
+    assert second.cards[0]["picks"][0]["offer"]["destination"] == "TLV"
 
 
 async def test_tool_called_and_card_ready_carry_the_models_own_tool_call_id(tmp_path):
@@ -110,10 +144,10 @@ async def test_tool_called_and_card_ready_carry_the_models_own_tool_call_id(tmp_
 
 
 async def test_a_failed_turn_returns_no_cards_even_after_a_successful_search(tmp_path):
-    # A search succeeds, then the model keeps sending an unknown city until the tool's retries run out.
-    script = scripted(ToolCallPart("search_flights", FLIGHT_ARGS), ToolCallPart("search_hotels", ATLANTIS))
+    # A search succeeds, then the model keeps proposing an offer it never saw until the tool's retries run out.
+    script = scripted(ToolCallPart("search_flights", FLIGHT_ARGS), ToolCallPart("propose_trip", {"hotel_offer_id": "made-up"}))
     seen = []
-    reply = await make_runner(tmp_path, script.model).run_turn("slack:U1", "flights and a hotel in Atlantis", seen.append)
+    reply = await make_runner(tmp_path, script.model).run_turn("slack:U1", "flights, and book that hotel", seen.append)
     assert any(isinstance(e, CardReady) for e in seen)  # the search did produce a card before the turn failed
     assert reply == Reply(APOLOGY, ok=False, cards=[])
     assert [m.cards for m in stored(tmp_path).history("slack:U1")] == [[], []]

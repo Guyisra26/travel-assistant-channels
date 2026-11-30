@@ -219,11 +219,10 @@ def test_after_a_chat_history_shows_the_message_then_the_reply(tmp_path):
 
 
 def test_the_cards_in_the_stream_are_the_cards_in_the_history(tmp_path):
-    flights, hotels = ToolCallPart("search_flights", FLIGHT_ARGS), ToolCallPart("search_hotels", HOTEL_ARGS)
-    client = TestClient(make_app(tmp_path, scripted(flights, hotels, "Here you go.").model))
-    events = sse_events(client.post("/api/chat", json=chat_body("flights and a hotel in Berlin")))
+    client = TestClient(make_app(tmp_path, proposing_model()))
+    events = sse_events(client.post("/api/chat", json=chat_body("book the best hotel in Berlin")))
     streamed = [e["value"] for e in events if e["type"] == "CUSTOM" and e["name"] == "card"]
-    assert [c["kind"] for c in streamed] == ["flight_picks", "hotel_picks"]
+    assert [c["kind"] for c in streamed] == ["hotel_picks", "trip_proposal"]
     user, assistant = client.get("/api/history").json()["messages"]
     assert user["cards"] == []
     assert assistant["cards"] == streamed

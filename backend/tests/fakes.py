@@ -1,8 +1,8 @@
 """A fake model for tests: it plays a script instead of thinking.
 
-Each step is what "the model" answers on one request: either a tool call or a
-final text. The fake also records what it was shown, so a test can check what
-reached the model.
+Each step is what "the model" answers on one request: a tool call, a list of
+tool calls made at once, or a final text. The fake also records what it was
+shown, so a test can check what reached the model.
 """
 
 import asyncio
@@ -15,7 +15,7 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
 @dataclass
 class Script:
-    steps: list[ToolCallPart | str]
+    steps: list[ToolCallPart | list[ToolCallPart] | str]
     tool_names_seen: set[str] = field(default_factory=set)
     tool_schemas_seen: dict[str, dict] = field(default_factory=dict)  # each tool's parameters, as the model sees them
     tool_descriptions_seen: dict[str, str] = field(default_factory=dict)
@@ -36,7 +36,7 @@ class Script:
         ])
         step = self.steps[min(self._next, len(self.steps) - 1)]
         self._next += 1
-        return ModelResponse(parts=[TextPart(step) if isinstance(step, str) else step])
+        return ModelResponse(parts=step if isinstance(step, list) else [TextPart(step) if isinstance(step, str) else step])
 
     async def _stream(self, messages: list[ModelMessage], info: AgentInfo):
         for index, part in enumerate(self._answer(messages, info).parts):
@@ -50,7 +50,7 @@ class Script:
         return FunctionModel(self._answer, stream_function=self._stream)
 
 
-def scripted(*steps: ToolCallPart | str) -> Script:
+def scripted(*steps: ToolCallPart | list[ToolCallPart] | str) -> Script:
     return Script(list(steps))
 
 

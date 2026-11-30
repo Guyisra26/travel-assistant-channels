@@ -16,7 +16,7 @@ event loop's single thread, like everything else that touches the database.
 from datetime import date
 from typing import Literal
 
-from pydantic_ai import ModelRetry, RunContext
+from pydantic_ai import ModelRetry, RunContext, ToolFailed
 
 from app.assistant.deps import Deps
 from app.domain.policy import check_flight, check_hotel
@@ -25,10 +25,22 @@ from app.services.airports import UnknownLocation
 from app.services.booking import MAX_NIGHTS, BookingError, ProposeOutcome
 
 
+SECOND_SEARCH = (
+    "Not searched: only one search per message, and this message already has one. Do not search again now. "
+    "Present the options already found, ask the user to choose one, and search the next step only after they chose."
+)
+
+
 def _unknown(error: UnknownLocation) -> ModelRetry:
     return ModelRetry(
         f'Unknown location: "{error.text}". Supported cities: {", ".join(airports.CITIES)}. Ask the user which city or airport they mean.'
     )
+
+
+def _refuse_second_search(ctx: RunContext[Deps]) -> None:
+    # ToolFailed, not ModelRetry: the input was fine, so the refusal must not use up the model's retries and fail the turn.
+    if ctx.deps.searched:
+        raise ToolFailed(SECOND_SEARCH)
 
 
 def _require_not_past(field: str, day: date, today: date) -> None:
@@ -44,6 +56,7 @@ async def search_flights(ctx: RunContext[Deps], origin: str, destination: str, d
         destination: City name or airport code the traveller flies to.
         day: The departure date.
     """
+    _refuse_second_search(ctx)
     _require_not_past("day", day, ctx.deps.today)
     try:
         if airports.city_of(origin) == airports.city_of(destination):
@@ -51,6 +64,8 @@ async def search_flights(ctx: RunContext[Deps], origin: str, destination: str, d
         picks = ctx.deps.catalog.flights(origin, destination, day)
     except UnknownLocation as error:
         raise _unknown(error) from error
+    # No await since the check above: calls made at once share one event loop, so only the first gets here.
+    ctx.deps.searched = True
     ctx.deps.booking.remember_offers(ctx.deps.user_id, [pick.offer for pick in picks])
     return [{**pick.model_dump(mode="json"), "policy": check_flight(pick.offer).model_dump()} for pick in picks]
 
@@ -63,6 +78,7 @@ async def search_hotels(ctx: RunContext[Deps], city: str, check_in: date, check_
         check_in: First night of the stay.
         check_out: The day the traveller leaves the hotel. Must be after check_in.
     """
+    _refuse_second_search(ctx)
     _require_not_past("check_in", check_in, ctx.deps.today)
     if check_out <= check_in:
         raise ModelRetry("check_out must be after check_in. Ask the user for the dates.")
@@ -72,6 +88,8 @@ async def search_hotels(ctx: RunContext[Deps], city: str, check_in: date, check_
         picks = ctx.deps.catalog.hotels(city, check_in, check_out)
     except UnknownLocation as error:
         raise _unknown(error) from error
+    # No await since the check above: calls made at once share one event loop, so only the first gets here.
+    ctx.deps.searched = True
     ctx.deps.booking.remember_offers(ctx.deps.user_id, [pick.offer for pick in picks])
     return [{**pick.model_dump(mode="json"), "policy": check_hotel(pick.offer).model_dump()} for pick in picks]
 
