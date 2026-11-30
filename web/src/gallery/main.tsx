@@ -17,7 +17,7 @@ const card = (c: Card, answer: string | null = null, live = true) => (
 );
 const pickOffer = (c: Card, i: number) => (c.kind === 'flight_picks' || c.kind === 'hotel_picks' ? c.picks[i].offer : null);
 
-const WIDTHS = { phone: '380px', desktop: '45rem' } as const;
+const WIDTHS = { phone: '380px', desktop: '60rem' } as const;
 
 function Gallery() {
   const [width, setWidth] = useState<keyof typeof WIDTHS>(() => (location.hash === '#phone' ? 'phone' : 'desktop'));

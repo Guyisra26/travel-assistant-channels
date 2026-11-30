@@ -193,7 +193,7 @@ type PickProps<O> = { label: PickLabel; reason: string; offer: O; policy?: PickP
 function Timeline({ flight: f }: { flight: FlightOffer }) {
   const extraDays = daysBetween(f.depart_at, f.arrive_at);
   return (
-    <div className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 tabular-nums">
+    <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 tabular-nums">
       <span className="text-xl font-semibold">{clockTime(f.depart_at)}</span>
       <span className="row-span-2 flex flex-col items-center whitespace-nowrap text-xs text-muted">
         {f.duration_minutes ? <span>{formatDuration(f.duration_minutes)}</span> : null}
@@ -204,10 +204,11 @@ function Timeline({ flight: f }: { flight: FlightOffer }) {
         </span>
         <span>{stopsText(f.stops)}</span>
       </span>
-      <span className="text-xl font-semibold">
+      <span className="relative pr-5 text-xl font-semibold">
         {clockTime(f.arrive_at)}
         {extraDays > 0 ? (
-          <sup className="ml-0.5 text-xs font-normal text-muted">
+          // Sits in the arrival's fixed right padding, so arrivals line up and the row never grows.
+          <sup className="absolute right-0 top-1 text-xs font-normal text-muted">
             +{extraDays}
             <span className="sr-only"> {extraDays === 1 ? 'day' : 'days'}</span>
           </sup>

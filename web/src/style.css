@@ -9,6 +9,7 @@
 }
 
 /* The reply text is Markdown. Only the few elements a short answer uses get styles. */
+.reply { max-width: 46rem; } /* prose stays at a reading width; cards use the whole column */
 .reply > * + * { margin-top: 0.5rem; }
 .reply ul { list-style: disc; padding-left: 1.25rem; }
 .reply ol { list-style: decimal; padding-left: 1.25rem; }
@@ -39,8 +40,8 @@
 .pick-action { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
 @container (min-width: 36rem) {
   /* Fixed side columns, so the timelines of the three picks line up under each other with or without a button. */
-  .flight-body { grid-template-columns: 10.5rem 1fr 12rem; align-items: center; column-gap: 1.25rem; }
-  .hotel-body { grid-template-columns: 1fr 12rem; align-items: center; column-gap: 1.25rem; }
+  .flight-body { grid-template-columns: 10.5rem minmax(0, 1fr) 12rem; align-items: center; column-gap: 1.25rem; }
+  .hotel-body { grid-template-columns: minmax(0, 1fr) 12rem; align-items: center; column-gap: 1.25rem; }
   .pick-action { justify-content: flex-end; gap: 0.75rem; }
 }
 
