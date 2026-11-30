@@ -1,5 +1,5 @@
 # Paste this at https://api.slack.com/apps > Create New App > From a manifest.
-# Replace YOUR-HOST with the deployed server's host before saving.
+# The request URLs point at the deployed server; change the host if you deploy your own.
 display_information:
   name: Travel Assistant
 features:
@@ -16,12 +16,12 @@ oauth_config:
       - chat:write # post the reply and update it (chat.postMessage, chat.update)
 settings:
   event_subscriptions:
-    request_url: https://YOUR-HOST/slack/events
+    request_url: https://travel-assistant-0kgd.onrender.com/slack/events
     bot_events:
       - message.im
   interactivity:
     is_enabled: true # Confirm and Cancel buttons on a trip proposal
-    request_url: https://YOUR-HOST/slack/events # the same endpoint: Bolt tells clicks from events
+    request_url: https://travel-assistant-0kgd.onrender.com/slack/events # the same endpoint: Bolt tells clicks from events
   org_deploy_enabled: false
   socket_mode_enabled: false # Events API over HTTP
   token_rotation_enabled: false
