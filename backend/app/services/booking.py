@@ -301,7 +301,7 @@ class Booking:
             raise BookingError(
                 f"The new flight already departed ({new.depart_at:%Y-%m-%d %H:%M}). Search flights for a later day and use an id from the results."
             )
-        if (new.origin, new.destination) != (old.origin, old.destination):
+        if (_city(new.origin), _city(new.destination)) != (_city(old.origin), _city(old.destination)):  # by city, as above
             raise BookingError(
                 f"The new flight is {new.origin}-{new.destination}, but the {leg} flight of trip {trip_id} is "
                 f"{old.origin}-{old.destination}. Search flights on the same route and use an id from the results."
@@ -541,7 +541,8 @@ class Booking:
                     f"The outbound and the return flight are the same offer ({out.id}). "
                     f"Search flights {out.destination}-{out.origin} on the return date and use an id from the results."
                 )
-            if (back.origin, back.destination) != (out.destination, out.origin):
+            # By city, not airport: flying out to Paris CDG and back from Paris ORY is one round trip.
+            if (_city(back.origin), _city(back.destination)) != (_city(out.destination), _city(out.origin)):
                 raise BookingError(
                     f"The return flight is {back.origin}-{back.destination}, but the outbound is {out.origin}-{out.destination}. "
                     f"Search flights {out.destination}-{out.origin} on the return date and use an id from the results."

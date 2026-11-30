@@ -847,3 +847,11 @@ def test_state_for_says_what_each_pending_proposal_does_and_shows_a_cancelled_tr
     state = booking.state_for(ALICE)
     assert f"Trip {trip.id}:" in state and "Status: cancelled." in state
     assert change not in state  # no longer pending
+
+
+def test_a_round_trip_may_use_two_airports_of_the_same_city(booking):
+    # Paris has CDG and ORY: out to one and back from the other is still one round trip.
+    out = flight("FL-TO-CDG", 30_000, destination="CDG")
+    back = flight("FL-FROM-ORY", 28_000, origin="ORY", destination="TLV")
+    booking.remember_offers(ALICE, [out, back])
+    assert booking.propose_trip(ALICE, flight_offer_id=out.id, return_flight_offer_id=back.id).status == "proposed"
