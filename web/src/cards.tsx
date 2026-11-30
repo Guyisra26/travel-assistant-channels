@@ -1,5 +1,5 @@
 // The cards a tool result becomes. Every value shown here comes from the card, never from the reply text.
-import { useState } from 'react';
+import { useEffect, useReducer, useState } from 'react';
 import type { Card, Expense, FlightOffer, HotelOffer, PickLabel, PickPolicy, ProposalKind, Source, Trip, TripProposal } from './types';
 import { clockTime, daysBetween, formatMoney, shortDate } from './format';
 
@@ -217,6 +217,14 @@ const signedMoney = (cents: number, currency: string) => `${cents > 0 ? '+' : ''
 function ProposalCard({ proposal: p, onDecide, disabled }: { proposal: TripProposal; onDecide: Decide; disabled: boolean }) {
   const [working, setWorking] = useState<'confirm' | 'cancel' | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    // Grey the card out the moment it expires, not only on the next render.
+    const left = Date.parse(p.expires_at) - Date.now();
+    if (p.status !== 'pending' || left <= 0) return;
+    const timer = setTimeout(redraw, Math.min(left + 250, 2 ** 31 - 1));
+    return () => clearTimeout(timer);
+  }, [p.status, p.expires_at]);
   // The server marks a proposal expired after 30 minutes; grey it out here too once the time has passed.
   const status = p.status === 'pending' && Date.parse(p.expires_at) <= Date.now() ? 'expired' : p.status;
   const review = p.policy.level === 'soft';

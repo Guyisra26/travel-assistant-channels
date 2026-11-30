@@ -15,6 +15,9 @@ export type ChatState = {
   oldestId: number | null; // the `before` cursor for "Load earlier"
   historyStatus: 'loading' | 'ready' | 'failed';
   run: Run | null;
+  // The server is still working on the last user message: the page was reloaded mid-turn, or the stream broke off.
+  // The server saves the user message first and always saves a reply after it, so this clears once history has one.
+  awaitingReply: boolean;
 };
 
 export type Action =
@@ -23,10 +26,11 @@ export type Action =
   | { type: 'sent'; text: string; now: number }
   | { type: 'event'; event: AguiEvent }
   | { type: 'failed'; message: string }
+  | { type: 'reply_lost' }
   | { type: 'new_conversation' }
   | { type: 'proposal_decided'; card: TripProposal; message: ServerMessage | null };
 
-export const initialState: ChatState = { messages: [], hasMore: false, oldestId: null, historyStatus: 'loading', run: null };
+export const initialState: ChatState = { messages: [], hasMore: false, oldestId: null, historyStatus: 'loading', run: null, awaitingReply: false };
 
 let localId = 0;
 const nextId = () => `local-${++localId}`;
@@ -46,6 +50,7 @@ export function chatReducer(state: ChatState, action: Action): ChatState {
         hasMore: action.hasMore,
         oldestId: action.messages.length ? action.messages[0].id : state.oldestId,
         historyStatus: 'ready',
+        awaitingReply: action.earlier ? state.awaitingReply : action.messages.at(-1)?.role === 'user',
       };
     }
     case 'history_failed':
@@ -60,6 +65,9 @@ export function chatReducer(state: ChatState, action: Action): ChatState {
       return state.run ? applyEvent(state, state.run, action.event) : state;
     case 'failed':
       return state.run ? finish(state, state.run, action.message, 'error') : state;
+    case 'reply_lost':
+      // Keep the user's message; the reply (and any cards) will come from the history.
+      return { ...state, run: null, awaitingReply: true };
     case 'new_conversation':
       return { ...state, messages: [...state.messages, { id: nextId(), role: 'divider' }] };
     case 'proposal_decided': {

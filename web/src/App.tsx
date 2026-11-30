@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
-import { decideProposal, fetchHistory, startNewConversation, streamChat } from './api';
+import { decideProposal, fetchHistory, ReplyLost, startNewConversation, streamChat } from './api';
 import { CardView, type Decide } from './cards';
 import { chatReducer, initialState, retryText, type Message, type Run } from './chat';
 
@@ -8,6 +8,9 @@ const TOOL_LINES: Record<string, string> = {
   search_flights: 'Searching flights',
   search_hotels: 'Searching hotels',
 };
+
+// How long to wait before each look at the history for a reply still being worked on (about a minute in all).
+const RECHECK_MS = [1000, 2000, 3000, 5000, 8000, 13000, 20000];
 
 const EXAMPLES = ['Flights from Tel Aviv to Berlin on 8 December', 'Hotels in central Berlin from 8 to 11 December'];
 
@@ -17,7 +20,10 @@ export default function App() {
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const heightBeforePrepend = useRef<number | null>(null);
-  const busy = state.run !== null;
+  const [checks, setChecks] = useState(0);
+  const checking = state.awaitingReply && checks < RECHECK_MS.length;
+  // Nothing new may start while the history can still replace the messages, or while a reply is on its way.
+  const busy = state.run !== null || state.historyStatus === 'loading' || checking;
 
   const loadLatest = (signal?: AbortSignal) =>
     fetchHistory(null, signal)
@@ -31,6 +37,13 @@ export default function App() {
     loadLatest(controller.signal);
     return () => controller.abort();
   }, []);
+
+  // A reply still being worked on lands in the history; look there a few times, slower each time.
+  useEffect(() => {
+    if (!checking) return;
+    const timer = setTimeout(() => loadLatest().finally(() => setChecks((n) => n + 1)), RECHECK_MS[checks]);
+    return () => clearTimeout(timer);
+  }, [checking, checks]);
 
   // Earlier messages keep the view where it was; anything new scrolls to the bottom.
   useLayoutEffect(() => {
@@ -51,7 +64,12 @@ export default function App() {
     try {
       await streamChat(text.trim(), (event) => dispatch({ type: 'event', event }));
     } catch (error) {
-      dispatch({ type: 'failed', message: error instanceof Error ? error.message : 'The reply did not arrive.' });
+      if (error instanceof ReplyLost) {
+        setChecks(0);
+        dispatch({ type: 'reply_lost' });
+      } else {
+        dispatch({ type: 'failed', message: error instanceof Error ? error.message : 'The reply did not arrive.' });
+      }
     }
   }
 
@@ -117,7 +135,7 @@ export default function App() {
         {state.historyStatus === 'failed' ? (
           <p className="mb-6 text-sm text-muted">
             Earlier messages could not be loaded.{' '}
-            <button type="button" className="font-semibold text-route underline" onClick={() => loadLatest()}>
+            <button type="button" disabled={busy} className="font-semibold text-route underline disabled:opacity-40" onClick={() => loadLatest()}>
               Try again
             </button>
           </p>
@@ -137,6 +155,7 @@ export default function App() {
             />
           ))}
           {state.run ? <RunView run={state.run} /> : null}
+          {state.awaitingReply && !state.run ? <AwaitingView checking={checking} onCheck={() => setChecks(0)} /> : null}
         </ol>
       </div>
 
@@ -216,11 +235,30 @@ function RunView({ run }: { run: Run }) {
       <p role="status" className="flex items-center gap-2 text-muted">
         <span className="spinner" aria-hidden="true" />
         {run.tool ? (TOOL_LINES[run.tool] ?? 'Working') : 'Thinking'}
-        <span className="tabular-nums text-xs">{seconds} s</span>
+        <span className="tabular-nums text-xs" aria-hidden="true">
+          {seconds} s
+        </span>
       </p>
       {run.cards.map((card, i) => (
         <CardView key={i} card={card} onChoose={() => {}} onDecide={async () => null} disabled />
       ))}
+    </li>
+  );
+}
+
+/** The reply is being worked on by the server, but not through this page's stream. Never a resend. */
+function AwaitingView({ checking, onCheck }: { checking: boolean; onCheck: () => void }) {
+  return checking ? (
+    <li role="status" className="flex items-center gap-2 text-muted">
+      <span className="spinner" aria-hidden="true" />
+      The reply is still on its way.
+    </li>
+  ) : (
+    <li className="text-muted">
+      The reply has not arrived yet. It may still come.{' '}
+      <button type="button" onClick={onCheck} className="font-semibold text-route underline">
+        Check again
+      </button>
     </li>
   );
 }

@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ReplyLost, streamChat } from './api';
 import { chatReducer, initialState, retryText, type ChatState } from './chat';
 import { daysBetween, formatMoney, clockTime } from './format';
 import { createSseParser } from './sse';
@@ -91,5 +92,41 @@ describe('proposal decisions', () => {
   it('appends nothing on a repeated click', () => {
     const state = chatReducer(withProposal(), { type: 'proposal_decided', card: proposal('confirmed') as never, message: null });
     expect(state.messages).toHaveLength(2);
+  });
+});
+
+const serverMessage = (id: number, role: 'user' | 'assistant'): ServerMessage => ({ id, role, text: `m${id}`, status: 'ok', created_at: '', cards: [] });
+
+describe('a reply the server is still working on', () => {
+  it('keeps the user message and waits for the history when the stream breaks off', () => {
+    const state = chatReducer(run(initialState), { type: 'reply_lost' });
+    expect(state.run).toBeNull();
+    expect(state.awaitingReply).toBe(true);
+    expect(state.messages.map((m) => m.role)).toEqual(['user']);
+    expect(retryText(state.messages)).toBeNull(); // no one-click resend
+  });
+
+  it('waits while the latest history ends with a user message, and stops once the reply is there', () => {
+    const load = (messages: ServerMessage[]) => chatReducer(initialState, { type: 'history_loaded', messages, hasMore: false, earlier: false });
+    expect(load([serverMessage(1, 'user')]).awaitingReply).toBe(true);
+    expect(load([serverMessage(1, 'user'), serverMessage(2, 'assistant')]).awaitingReply).toBe(false);
+  });
+});
+
+describe('streamChat', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const serve = (body: ReadableStream<Uint8Array>) => vi.stubGlobal('fetch', async () => new Response(body, { status: 200 }));
+  const encode = (text: string) => new TextEncoder().encode(text);
+
+  it('reports a stream that ends before RUN_FINISHED as a lost reply', async () => {
+    serve(new ReadableStream({ start: (c) => (c.enqueue(encode('data: {"type":"RUN_STARTED"}\n\n')), c.close()) }));
+    await expect(streamChat('hi', () => {})).rejects.toBeInstanceOf(ReplyLost);
+  });
+
+  it('turns a broken read or a garbled event into a lost reply, not the raw error', async () => {
+    serve(new ReadableStream({ start: (c) => c.error(new TypeError('network error')) }));
+    await expect(streamChat('hi', () => {})).rejects.toBeInstanceOf(ReplyLost);
+    serve(new ReadableStream({ start: (c) => (c.enqueue(encode('data: {not json\n\n')), c.close()) }));
+    await expect(streamChat('hi', () => {})).rejects.toThrow('The connection broke off before the reply arrived.');
   });
 });

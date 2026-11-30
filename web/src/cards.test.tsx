@@ -41,6 +41,12 @@ describe('CardView', () => {
     expect(html).toContain('Confirm cancellation');
   });
 
+  it('shows an expired pending proposal as expired, with no buttons', () => {
+    const html = render(proposal({ expires_at: '2020-01-01T00:00:00Z' }));
+    expect(html).toContain('Expired');
+    expect(html).not.toContain('Confirm booking');
+  });
+
   it('marks a cancelled trip in the trips card', () => {
     const trip = { id: 3, status: 'cancelled', confirmation_code: 'RM18ZQ', total_cents: 61100, currency: 'EUR', created_at: '2026-11-29T18:00:00+00:00', outbound: null, return_flight: null, hotel: null };
     expect(render({ kind: 'trips', trips: [trip] })).toContain('Cancelled');

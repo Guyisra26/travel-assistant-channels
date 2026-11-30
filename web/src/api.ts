@@ -16,12 +16,23 @@ export async function startNewConversation(): Promise<void> {
   if (!response.ok) throw new Error(`new conversation ${response.status}`);
 }
 
-/**
- * Sends one user message and calls onEvent for each AG-UI event of the reply.
- * Resolves after RUN_FINISHED or RUN_ERROR; throws if the run cannot start or the stream breaks off.
- */
 const UNREACHABLE = 'The assistant could not be reached. Check your connection and try again.';
 
+/**
+ * The stream broke off after the server accepted the message. The server finishes and saves the turn
+ * anyway, so the reply is to be read from the history, not asked for again (that would run the turn twice).
+ */
+export class ReplyLost extends Error {
+  constructor() {
+    super('The connection broke off before the reply arrived.');
+  }
+}
+
+/**
+ * Sends one user message and calls onEvent for each AG-UI event of the reply.
+ * Resolves after RUN_FINISHED or RUN_ERROR. Throws Error if the message did not reach the server,
+ * and ReplyLost if it did but the stream broke off.
+ */
 export async function streamChat(text: string, onEvent: (event: AguiEvent) => void): Promise<void> {
   const response = await fetch('/api/chat', {
     method: 'POST',
@@ -51,8 +62,14 @@ export async function streamChat(text: string, onEvent: (event: AguiEvent) => vo
     onEvent(event);
   });
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-  for (let read = await reader.read(); !read.done; read = await reader.read()) feed(read.value);
-  if (!finished) throw new Error('The connection closed before the reply arrived. Try again.');
+  try {
+    for (let read = await reader.read(); !read.done; read = await reader.read()) feed(read.value);
+  } catch {
+    throw new ReplyLost(); // a network drop or a garbled event: never show the raw browser error
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+  if (!finished) throw new ReplyLost();
 }
 
 /**
