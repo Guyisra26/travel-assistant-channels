@@ -130,7 +130,7 @@ function Gallery() {
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="space-y-3">
-      <h2 className="border-b border-rule pb-1 text-xs font-semibold uppercase tracking-wide text-muted">{title}</h2>
+      <h2 className="border-b border-rule pb-1 text-xs font-semibold text-muted">{title}</h2>
       {children}
     </section>
   );
