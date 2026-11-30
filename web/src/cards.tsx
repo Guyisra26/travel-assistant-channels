@@ -1,7 +1,7 @@
 // The cards a tool result becomes. Every value shown here comes from the card, never from the reply text.
-import { useEffect, useReducer, useState } from 'react';
-import type { Card, Expense, FlightOffer, HotelOffer, PickLabel, PickPolicy, ProposalKind, Source, Trip, TripProposal } from './types';
-import { clockTime, daysBetween, formatMoney, shortDate } from './format';
+import { useEffect, useReducer, useState, type ReactNode } from 'react';
+import type { Card, Expense, FlightOffer, HotelOffer, PickLabel, PickPolicy, ProposalKind, Trip, TripProposal } from './types';
+import { carrierCode, clockTime, daysBetween, formatDuration, formatMoney, shortDate } from './format';
 
 const LABELS: Record<PickLabel, string> = {
   best_overall: 'Best overall',
@@ -10,26 +10,38 @@ const LABELS: Record<PickLabel, string> = {
   alternative: 'Alternative',
 };
 
-type Choose = { onChoose: (text: string) => void; disabled: boolean };
+// One price scale for every card: the price that decides (a pick, a total, a refund) and the price of a line in a list.
+const HERO_PRICE = 'text-lg font-semibold tabular-nums';
+const ROW_PRICE = 'font-semibold tabular-nums';
+
+/**
+ * What the pick cards of one reply may do. `answer` is the user's next message: a Choose click sends a pick's
+ * sentence, so it names the chosen pick. Only the latest reply's picks are `live` (choosable).
+ */
+type Choose = { onChoose: (text: string) => void; disabled: boolean; answer?: string | null; live?: boolean };
 
 /** Confirm or cancel on the server. Resolves to a sentence to show when it did not go through, else null. */
 export type Decide = (proposalId: string, action: 'confirm' | 'cancel') => Promise<string | null>;
+
+// The sentences a Choose click sends. Slack sends the same ones, so keep them word for word.
+export const flightChoice = (f: FlightOffer) => `I'll take ${f.airline} ${f.flight_number} on ${shortDate(f.depart_at)}.`;
+export const hotelChoice = (h: HotelOffer) => `I'll take ${h.name}.`;
 
 export function CardView({ card, onDecide, ...choose }: { card: Card; onDecide: Decide } & Choose) {
   switch (card.kind) {
     case 'flight_picks':
       return (
-        <ul className="picks space-y-3">
+        <ul className="picks space-y-2">
           {card.picks.map((p) => (
-            <FlightCard key={p.offer.id} {...p} {...choose} />
+            <FlightPick key={p.offer.id} {...p} action={<PickAction text={flightChoice(p.offer)} name={`${p.offer.airline} ${p.offer.flight_number}`} sentences={card.picks.map((q) => flightChoice(q.offer))} {...choose} />} />
           ))}
         </ul>
       );
     case 'hotel_picks':
       return (
-        <ul className="picks space-y-3">
+        <ul className="picks space-y-2">
           {card.picks.map((p) => (
-            <HotelCard key={p.offer.id} {...p} {...choose} />
+            <HotelPick key={p.offer.id} {...p} action={<PickAction text={hotelChoice(p.offer)} name={p.offer.name} sentences={card.picks.map((q) => hotelChoice(q.offer))} {...choose} />} />
           ))}
         </ul>
       );
@@ -44,33 +56,28 @@ export function CardView({ card, onDecide, ...choose }: { card: Card; onDecide: 
   }
 }
 
-/** The recommended pick gets a teal edge; the others stay neutral so the eye lands on it first. */
-function Shell({ featured, children }: { featured: boolean; children: React.ReactNode }) {
-  return (
-    <li className={`overflow-hidden rounded-lg border bg-white ${featured ? 'border-route/50' : 'border-rule'}`}>{children}</li>
-  );
+/** The one frame every card kind uses: white, 1px rule, 8px radius. Content sets its own 16px sides. */
+function CardShell({ as: Tag = 'article', className = '', children }: { as?: 'article' | 'li' | 'section'; className?: string; children: ReactNode }) {
+  return <Tag className={`overflow-hidden rounded-lg border border-rule bg-white ${className}`}>{children}</Tag>;
 }
 
-function SourceTag({ source }: { source: Source }) {
-  return source === 'fallback' ? (
-    <span className="shrink-0 rounded bg-caution-tint px-1.5 text-xs font-medium text-caution">Sample data</span>
-  ) : (
-    <span className="shrink-0 text-xs text-muted">Live</span>
-  );
+/** Shown once per card when any offer in it came from the sample provider. Live data gets no tag. */
+function SampleTag({ show }: { show: boolean }) {
+  return show ? <span className="shrink-0 rounded bg-caution-tint px-1.5 text-xs font-medium text-caution">Sample data</span> : null;
 }
 
-/** Label and source on one line, the server's reason under them, shown exactly as sent. */
-function PickHeader({ label, reason, source, policy }: { label: PickLabel; reason: string; source: Source; policy?: PickPolicy }) {
-  const featured = label === 'best_overall';
+/** Label and the server's reason on one line. The recommended pick differs by one thing only: a tinted header. */
+function PickHeader({ label, reason, sample, policy }: { label: PickLabel; reason: string; sample: boolean; policy?: PickPolicy }) {
   return (
-    <div className={`px-4 pb-2 pt-3 ${featured ? 'bg-route-tint' : ''}`}>
-      <div className="flex items-baseline justify-between gap-3">
-        <p className={`text-sm font-semibold ${featured ? 'text-route-dark' : ''}`}>{LABELS[label]}</p>
-        <SourceTag source={source} />
+    <div className={`px-4 pb-1.5 pt-2.5 ${label === 'best_overall' ? 'bg-route-tint' : ''}`}>
+      <div className="flex items-start justify-between gap-3">
+        <p className="min-w-0">
+          <span className="font-semibold">{LABELS[label]}</span> <span className="text-xs text-muted">{reason}</span>
+        </p>
+        <SampleTag show={sample} />
       </div>
-      <p className="mt-0.5 text-xs text-muted">{reason}</p>
       {policy && policy.level !== 'ok' ? (
-        <p className={`mt-1 text-xs font-medium ${policy.level === 'hard' ? 'text-danger' : 'text-caution'}`}>
+        <p className={`mt-0.5 text-xs font-medium ${policy.level === 'hard' ? 'text-danger' : 'text-caution'}`}>
           {policy.level === 'hard' ? 'Not allowed by travel policy.' : 'Outside travel policy, needs a business reason.'} {policy.message}
         </p>
       ) : null}
@@ -78,96 +85,136 @@ function PickHeader({ label, reason, source, policy }: { label: PickLabel; reaso
   );
 }
 
-/** Filled on the recommended pick, outlined on the rest, so one action stands out. */
-function ChooseButton({ text, onChoose, disabled, primary = true, children }: Choose & { text: string; primary?: boolean; children: string }) {
-  const look = primary ? 'bg-route text-white hover:bg-route-dark' : 'border border-route text-route hover:bg-route-tint';
+const CheckIcon = () => (
+  <svg viewBox="0 0 16 16" aria-hidden="true" className="size-4">
+    <path d="M3 8.5l3.2 3.2L13 5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+/**
+ * Choose, or "Chosen" once the user's next message is this pick's sentence. After a choice the other picks
+ * lose their buttons, and picks in older replies never have one: the conversation has moved on.
+ */
+function PickAction({ text, name, sentences, onChoose, disabled, answer = null, live = true }: Choose & { text: string; name: string; sentences: string[] }) {
+  if (answer === text) {
+    return (
+      <span className="inline-flex min-h-11 min-w-24 items-center justify-center gap-1.5 font-semibold text-success">
+        <CheckIcon />
+        Chosen
+      </span>
+    );
+  }
+  if (!live || (answer !== null && sentences.includes(answer))) return null;
   return (
     <button
       type="button"
       disabled={disabled}
       onClick={() => onChoose(text)}
-      className={`min-h-11 shrink-0 rounded-md px-4 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${look}`}
+      aria-label={`Choose ${name}`}
+      className="min-h-11 min-w-24 shrink-0 rounded-md border border-route px-3 font-semibold text-route hover:bg-route-tint disabled:cursor-not-allowed disabled:opacity-40"
     >
-      {children}
+      Choose
     </button>
   );
 }
 
+/** Keeps the price in the same place whether the pick has a button, "Chosen", or nothing. */
+const ActionSlot = ({ children }: { children: ReactNode }) => <span className="flex min-w-24 justify-end">{children}</span>;
+
 const stopsText = (stops: number) => (stops === 0 ? 'Nonstop' : stops === 1 ? '1 stop' : `${stops} stops`);
 
-// No duration line: the server sends none, and the two times are local clocks in different time zones,
-// so subtracting them would show a wrong number.
-type PickProps<O> = { label: PickLabel; reason: string; offer: O; policy?: PickPolicy } & Choose;
+type PickProps<O> = { label: PickLabel; reason: string; offer: O; policy?: PickPolicy; action: ReactNode };
 
-function FlightCard({ label, reason, offer: f, policy, ...choose }: PickProps<FlightOffer>) {
+/** Departure, a line carrying the duration and the stops, arrival. Airports under the times. */
+function Timeline({ flight: f }: { flight: FlightOffer }) {
   const extraDays = daysBetween(f.depart_at, f.arrive_at);
   return (
-    <Shell featured={label === 'best_overall'}>
-      <PickHeader label={label} reason={reason} source={f.source} policy={policy} />
-      <div className="flight-row">
-        <div className="flight-airline">
-          <p className="font-semibold">{f.airline}</p>
-          <p className="text-xs text-muted">{f.flight_number}</p>
-          <p className="text-xs text-muted">
-            <span className="capitalize">{f.cabin}</span>, {shortDate(f.depart_at)}
-          </p>
-        </div>
-        <div className="flight-times grid grid-cols-[auto_1fr_auto] items-center gap-x-3 tabular-nums">
-          <span className="text-xl font-semibold">{clockTime(f.depart_at)}</span>
-          <span className="flex items-center gap-2 text-xs text-muted">
-            <span className="h-px flex-1 bg-route/40" />
-            {stopsText(f.stops)}
-            <span className="h-px flex-1 bg-route/40" />
-          </span>
-          <span className="text-xl font-semibold">
-            {clockTime(f.arrive_at)}
-            {extraDays > 0 ? <sup className="ml-0.5 text-xs font-normal text-muted">+{extraDays}</sup> : null}
-          </span>
-          <span className="text-xs text-muted">{f.origin}</span>
-          <span />
-          <span className="text-xs text-muted">{f.destination}</span>
-        </div>
-        <div className="flight-action">
-          <span className="text-lg font-semibold tabular-nums">{formatMoney(f.price_cents, f.currency)}</span>
-          <ChooseButton
-            primary={label === 'best_overall'}
-            text={`I'll take ${f.airline} ${f.flight_number} on ${shortDate(f.depart_at)}.`}
-            {...choose}
-          >
-            Choose flight
-          </ChooseButton>
-        </div>
-      </div>
-    </Shell>
+    <div className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 tabular-nums">
+      <span className="text-xl font-semibold">{clockTime(f.depart_at)}</span>
+      <span className="row-span-2 flex flex-col items-center whitespace-nowrap text-xs text-muted">
+        {f.duration_minutes ? <span>{formatDuration(f.duration_minutes)}</span> : null}
+        <span className="my-1 flex h-px w-full items-center justify-evenly bg-route/50" aria-hidden="true">
+          {Array.from({ length: f.stops }, (_, i) => (
+            <span key={i} className="size-1.5 rounded-full bg-white ring-1 ring-route" />
+          ))}
+        </span>
+        <span>{stopsText(f.stops)}</span>
+      </span>
+      <span className="text-xl font-semibold">
+        {clockTime(f.arrive_at)}
+        {extraDays > 0 ? (
+          <sup className="ml-0.5 text-xs font-normal text-muted">
+            +{extraDays}
+            <span className="sr-only"> {extraDays === 1 ? 'day' : 'days'}</span>
+          </sup>
+        ) : null}
+      </span>
+      <span className="text-xs text-muted">{f.origin}</span>
+      <span className="text-xs text-muted">{f.destination}</span>
+    </div>
   );
 }
 
-function HotelCard({ label, reason, offer: h, policy, ...choose }: PickProps<HotelOffer>) {
+/** The airline's two-letter code, from the flight number: a mark to scan by, not a logo. */
+function CarrierBadge({ flightNumber }: { flightNumber: string }) {
+  return (
+    <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-md bg-paper text-xs font-semibold text-muted ring-1 ring-rule">
+      {carrierCode(flightNumber)}
+    </span>
+  );
+}
+
+function FlightPick({ label, reason, offer: f, policy, action }: PickProps<FlightOffer>) {
+  return (
+    <CardShell as="li">
+      <PickHeader label={label} reason={reason} sample={f.source === 'fallback'} policy={policy} />
+      <div className="pick-body flight-body">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <CarrierBadge flightNumber={f.flight_number} />
+          <div className="min-w-0">
+            <p className="line-clamp-2 text-xs font-semibold" title={f.airline}>
+              {f.airline}
+            </p>
+            <p className="text-xs text-muted">
+              {f.flight_number}, {shortDate(f.depart_at)}
+            </p>
+            <p className="text-xs capitalize text-muted">{f.cabin}</p>
+          </div>
+        </div>
+        <Timeline flight={f} />
+        <div className="pick-action">
+          <span className={HERO_PRICE}>{formatMoney(f.price_cents, f.currency)}</span>
+          <ActionSlot>{action}</ActionSlot>
+        </div>
+      </div>
+    </CardShell>
+  );
+}
+
+function HotelPick({ label, reason, offer: h, policy, action }: PickProps<HotelOffer>) {
   const nights = daysBetween(h.check_in, h.check_out);
   return (
-    <Shell featured={label === 'best_overall'}>
-      <PickHeader label={label} reason={reason} source={h.source} policy={policy} />
-      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3 px-4 pb-4 pt-3">
-        <div className="min-w-[14rem] flex-1">
-          <h3 className="text-lg font-semibold">{h.name}</h3>
-          <p className="mt-1 text-xs text-muted">
-            Rated {h.rating} of 5. {h.distance_to_center_km} km from the center.
+    <CardShell as="li">
+      <PickHeader label={label} reason={reason} sample={h.source === 'fallback'} policy={policy} />
+      <div className="pick-body hotel-body">
+        <div className="min-w-0">
+          <p className="line-clamp-2 font-semibold">{h.name}</p>
+          <p className="text-xs text-muted">
+            Rated {h.rating} of 5, {h.distance_to_center_km} km from the center
           </p>
           <p className="text-xs text-muted">
             {nights} {nights === 1 ? 'night' : 'nights'}, {shortDate(h.check_in)} to {shortDate(h.check_out)}
           </p>
         </div>
-        <div className="flex items-center gap-4">
-          <div className="text-right tabular-nums">
-            <div className="text-lg font-semibold">{formatMoney(h.total_cents, h.currency)}</div>
-            <div className="text-xs text-muted">{formatMoney(h.nightly_cents, h.currency)} a night</div>
+        <div className="pick-action">
+          <div className="tabular-nums">
+            <p className={HERO_PRICE}>{formatMoney(h.total_cents, h.currency)}</p>
+            <p className="text-xs text-muted">{formatMoney(h.nightly_cents, h.currency)} a night</p>
           </div>
-          <ChooseButton text={`I'll take ${h.name}.`} {...choose}>
-            Choose this hotel
-          </ChooseButton>
+          <ActionSlot>{action}</ActionSlot>
         </div>
       </div>
-    </Shell>
+    </CardShell>
   );
 }
 
@@ -249,7 +296,7 @@ function ProposalCard({ proposal: p, onDecide, disabled }: { proposal: TripPropo
             {words.title}
             {kind !== 'trip' && p.trip_id != null ? `, trip ${p.trip_id}` : ''}
           </h3>
-          {sample ? <SourceTag source="fallback" /> : <SourceTag source="live" />}
+          <SampleTag show={sample} />
         </div>
         <p className="mt-0.5 text-xs text-muted">
           {status === 'pending' ? `${words.pending} Expires at ${expiryTime.format(new Date(p.expires_at))}.` : statusLine[status]}
@@ -385,7 +432,7 @@ function Line({ title, main, detail, price, muted = false }: { title: string; ma
         <p className="font-semibold">{main}</p>
         <p className="text-xs text-muted">{detail}</p>
       </dd>
-      <dd className="font-semibold tabular-nums">{price}</dd>
+      <dd className={ROW_PRICE}>{price}</dd>
     </div>
   );
 }

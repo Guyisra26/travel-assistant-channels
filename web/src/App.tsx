@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import Markdown from 'react-markdown';
 import { decideProposal, fetchHistory, ReplyLost, startNewConversation, streamChat } from './api';
 import { CardView, type Decide } from './cards';
-import { chatReducer, initialState, retryText, type Message, type Run } from './chat';
+import { chatReducer, initialState, pickState, retryText, type Message, type Run } from './chat';
 
 const TOOL_LINES: Record<string, string> = {
   search_flights: 'Searching flights',
@@ -148,6 +148,7 @@ export default function App() {
             <MessageView
               key={m.id}
               message={m}
+              {...pickState(state.messages, i)}
               busy={busy}
               onChoose={send}
               onDecide={decide}
@@ -183,9 +184,9 @@ function EmptyState({ onPick }: { onPick: (text: string) => void }) {
   );
 }
 
-type MessageProps = { message: Message; busy: boolean; onChoose: (text: string) => void; onDecide: Decide; onRetry: (() => void) | null };
+type MessageProps = { message: Message; answer?: string | null; live?: boolean; busy: boolean; onChoose: (text: string) => void; onDecide: Decide; onRetry: (() => void) | null };
 
-export function MessageView({ message: m, busy, onChoose, onDecide, onRetry }: MessageProps) {
+export function MessageView({ message: m, answer = null, live = false, busy, onChoose, onDecide, onRetry }: MessageProps) {
   if (m.role === 'divider') {
     return (
       <li className="flex items-center gap-3 text-xs text-muted">
@@ -221,7 +222,7 @@ export function MessageView({ message: m, busy, onChoose, onDecide, onRetry }: M
         <Markdown>{m.text}</Markdown>
       </div>
       {m.cards.map((card, i) => (
-        <CardView key={i} card={card} onChoose={onChoose} onDecide={onDecide} disabled={busy} />
+        <CardView key={i} card={card} answer={answer} live={live} onChoose={onChoose} onDecide={onDecide} disabled={busy} />
       ))}
     </li>
   );
@@ -240,7 +241,7 @@ export function RunView({ run }: { run: Run }) {
         </span>
       </p>
       {run.cards.map((card, i) => (
-        <CardView key={i} card={card} onChoose={() => {}} onDecide={async () => null} disabled />
+        <CardView key={i} card={card} live={false} onChoose={() => {}} onDecide={async () => null} disabled />
       ))}
     </li>
   );

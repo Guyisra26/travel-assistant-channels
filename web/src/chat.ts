@@ -102,3 +102,13 @@ export function retryText(messages: Message[]): string | null {
   const user = messages.findLast((m) => m.role === 'user');
   return user?.role === 'user' ? user.text : null;
 }
+
+/**
+ * What the pick cards of the reply at index i may do: `answer` is the user's next message (a Choose click sends
+ * one pick's sentence, so it names the chosen pick), and only picks with nothing but user messages after them are
+ * `live`. Derived from the messages alone, so a reload draws the same thing.
+ */
+export function pickState(messages: Message[], i: number): { answer: string | null; live: boolean } {
+  const next = messages[i + 1];
+  return { answer: next?.role === 'user' ? next.text : null, live: messages.slice(i + 1).every((m) => m.role === 'user') };
+}

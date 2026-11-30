@@ -3,8 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { CardView } from './cards';
 import type { Card } from './types';
 
-const render = (card: unknown) =>
-  renderToStaticMarkup(<CardView card={card as Card} onChoose={() => {}} onDecide={async () => null} disabled={false} />);
+const render = (card: unknown, choose: { answer?: string | null; live?: boolean } = {}) =>
+  renderToStaticMarkup(<CardView card={card as Card} {...choose} onChoose={() => {}} onDecide={async () => null} disabled={false} />);
 
 const expense = (id: number, currency: string) => ({ id, trip_id: 1, description: `Item ${id}`, amount_cents: 10000, currency, created_at: '2026-11-29T18:00:00+00:00' });
 
@@ -19,6 +19,25 @@ const proposal = (extra: object) => ({
 });
 
 describe('CardView', () => {
+  const picks = { kind: 'flight_picks', picks: [
+    { label: 'best_overall', reason: 'Lowest price.', offer: flight('f1', 'LY 2371', 28400) },
+    { label: 'cheapest', reason: 'Lowest price.', offer: flight('f2', 'LY 2373', 21000) },
+  ] };
+
+  it('offers Choose on every pick of the latest reply', () => {
+    expect(render(picks, { live: true }).match(/>Choose</g)).toHaveLength(2);
+  });
+
+  it('marks the chosen pick and drops the other Choose buttons', () => {
+    const html = render(picks, { live: false, answer: "I'll take EL AL LY 2373 on Tue 8 Dec." });
+    expect(html).toContain('Chosen');
+    expect(html).not.toContain('>Choose<');
+  });
+
+  it('has no Choose buttons in an older reply the user did not choose from', () => {
+    expect(render(picks, { live: false, answer: 'Something else' })).not.toContain('>Choose<');
+  });
+
   it('reads a stored proposal with no proposal_kind as a booking', () => {
     const html = render(proposal({}));
     expect(html).toContain('Trip proposal');

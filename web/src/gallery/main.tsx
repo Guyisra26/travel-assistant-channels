@@ -4,7 +4,7 @@
 import { StrictMode, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AwaitingView, MessageView, RunView } from '../App';
-import { CardView, type Decide } from '../cards';
+import { CardView, flightChoice, hotelChoice, type Decide } from '../cards';
 import type { Card } from '../types';
 import * as F from './fixtures';
 import '../style.css';
@@ -12,7 +12,10 @@ import '../style.css';
 const decide: Decide = async () => null;
 const choose = (text: string) => console.info('Choose sends:', text);
 
-const card = (c: Card) => <CardView card={c} onChoose={choose} onDecide={decide} disabled={false} />;
+const card = (c: Card, answer: string | null = null, live = true) => (
+  <CardView card={c} answer={answer} live={live} onChoose={choose} onDecide={decide} disabled={false} />
+);
+const pickOffer = (c: Card, i: number) => (c.kind === 'flight_picks' || c.kind === 'hotel_picks' ? c.picks[i].offer : null);
 
 const WIDTHS = { phone: '380px', desktop: '45rem' } as const;
 
@@ -45,9 +48,16 @@ function Gallery() {
 
       <main className="mx-auto space-y-10 px-4 py-6" style={{ maxWidth: WIDTHS[width] }}>
         <Section title="Flight picks">{card(F.flightPicks)}</Section>
+        <Section title="Flight picks, after the user chose the second">
+          {card(F.flightPicks, flightChoice(pickOffer(F.flightPicks, 1) as never), false)}
+        </Section>
+        <Section title="Flight picks in an older reply (no choice made)">{card(F.flightPicks, 'Something cheaper please', false)}</Section>
         <Section title="Flight pick, hard policy">{card(F.hardPolicyPicks)}</Section>
         <Section title="Flight pick, older card (no duration, no policy)">{card(F.olderFlightPicks)}</Section>
         <Section title="Hotel picks">{card(F.hotelPicks)}</Section>
+        <Section title="Hotel picks, after the user chose the cheapest">
+          {card(F.hotelPicks, hotelChoice(pickOffer(F.hotelPicks, 2) as never), false)}
+        </Section>
         <Section title="Empty picks (flights, then hotels)">
           {card(F.emptyFlightPicks)}
           {card(F.emptyHotelPicks)}
@@ -104,7 +114,7 @@ function Gallery() {
             <Labelled label="A turn: user, reply, cards" as="li">
               <ol className="space-y-6">
                 <MessageView message={{ id: 'u1', role: 'user', text: 'Flights from Tel Aviv to Berlin on 8 December' }} busy={false} onChoose={choose} onDecide={decide} onRetry={null} />
-                <MessageView message={{ id: 'a1', role: 'assistant', text: 'Three flights fit your dates.', status: 'ok', cards: [F.flightPicks] }} busy={false} onChoose={choose} onDecide={decide} onRetry={null} />
+                <MessageView message={{ id: 'a1', role: 'assistant', text: 'Three flights fit your dates.', status: 'ok', cards: [F.flightPicks] }} live busy={false} onChoose={choose} onDecide={decide} onRetry={null} />
               </ol>
             </Labelled>
           </ol>

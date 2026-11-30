@@ -9,8 +9,8 @@ const flight = (over: Partial<FlightOffer>): FlightOffer => ({
   destination: 'BER',
   depart_at: '2026-12-08T07:10:00',
   arrive_at: '2026-12-08T10:35:00',
-  airline: 'EL AL',
-  flight_number: 'LY2371',
+  airline: 'El Al',
+  flight_number: 'LY 2371',
   stops: 0,
   cabin: 'economy',
   price_cents: 28400,
@@ -38,9 +38,9 @@ const hotel = (over: Partial<HotelOffer>): HotelOffer => ({
 });
 
 const outbound = flight({});
-const later = flight({ id: 'f-ly2373', flight_number: 'LY2373', depart_at: '2026-12-08T14:00:00', arrive_at: '2026-12-08T17:25:00', price_cents: 29700 });
+const later = flight({ id: 'f-ly2373', flight_number: 'LY 2373', depart_at: '2026-12-08T14:00:00', arrive_at: '2026-12-08T17:25:00', price_cents: 29700 });
 const back = flight({
-  id: 'f-ly2372', origin: 'BER', destination: 'TLV', flight_number: 'LY2372',
+  id: 'f-ly2372', origin: 'BER', destination: 'TLV', flight_number: 'LY 2372',
   depart_at: '2026-12-11T12:05:00', arrive_at: '2026-12-11T17:15:00', price_cents: 26900, duration_minutes: 250,
 });
 const stay = hotel({});
@@ -51,15 +51,15 @@ export const flightPicks: Card = {
     { label: 'best_overall', reason: 'Best balance of price and travel time. Also the shortest trip.', offer: outbound, policy: { level: 'ok', rule: null, message: null } },
     {
       label: 'most_convenient',
-      reason: 'Leaves mid-morning and lands before lunch.',
-      offer: flight({ id: 'f-lh691', airline: 'Lufthansa', flight_number: 'LH691', depart_at: '2026-12-08T09:45:00', arrive_at: '2026-12-08T13:10:00', cabin: 'business', price_cents: 61500 }),
+      reason: 'Shortest trip.',
+      offer: flight({ id: 'f-lh691', airline: 'Lufthansa', flight_number: 'LH 691', depart_at: '2026-12-08T09:45:00', arrive_at: '2026-12-08T12:55:00', cabin: 'business', price_cents: 61500, duration_minutes: 250 }),
       policy: { level: 'soft', rule: 'cabin', message: 'Business class needs a business reason on flights under 6 hours.' },
     },
     {
       label: 'cheapest',
       reason: 'Lowest price.',
       offer: flight({
-        id: 'f-pc785', airline: 'Pegasus Hava Taşımacılığı Anonim Şirketi', flight_number: 'PC785',
+        id: 'f-pc785', airline: 'Pegasus Hava Taşımacılığı Anonim Şirketi', flight_number: 'PC 785',
         depart_at: '2026-12-08T22:40:00', arrive_at: '2026-12-09T06:15:00', stops: 1, price_cents: 13900, source: 'fallback', duration_minutes: 515,
       }),
       policy: { level: 'ok', rule: null, message: null },
@@ -70,7 +70,7 @@ export const flightPicks: Card = {
 /** A pick card saved before durations and policy existed: still in history, must still render. */
 export const olderFlightPicks: Card = {
   kind: 'flight_picks',
-  picks: [{ label: 'alternative', reason: 'Same airline, later in the day.', offer: { ...later, duration_minutes: undefined } }],
+  picks: [{ label: 'alternative', reason: 'Another good balance of price and travel time.', offer: { ...later, duration_minutes: undefined } }],
 };
 
 export const hardPolicyPicks: Card = {
@@ -78,8 +78,8 @@ export const hardPolicyPicks: Card = {
   picks: [
     {
       label: 'alternative',
-      reason: 'The only nonstop this evening.',
-      offer: flight({ id: 'f-ly2379', flight_number: 'LY2379', depart_at: '2026-12-08T19:30:00', arrive_at: '2026-12-08T22:55:00', cabin: 'business', price_cents: 124000 }),
+      reason: 'Another good balance of price and travel time.',
+      offer: flight({ id: 'f-ly2379', flight_number: 'LY 2379', depart_at: '2026-12-08T19:30:00', arrive_at: '2026-12-08T22:55:00', cabin: 'business', price_cents: 124000 }),
       policy: { level: 'hard', rule: 'fare_cap', message: 'Fares over €1,000 are never allowed.' },
     },
   ],
@@ -88,10 +88,10 @@ export const hardPolicyPicks: Card = {
 export const hotelPicks: Card = {
   kind: 'hotel_picks',
   picks: [
-    { label: 'best_overall', reason: 'Close to the centre and well rated.', offer: stay, policy: { level: 'ok', rule: null, message: null } },
+    { label: 'best_overall', reason: 'Best balance of price and location.', offer: stay, policy: { level: 'ok', rule: null, message: null } },
     {
       label: 'most_convenient',
-      reason: 'Closest to the centre.',
+      reason: 'Closest to the center.',
       offer: hotel({
         id: 'h-adlon', name: 'Hotel Adlon Kempinski Berlin am Pariser Platz, Unter den Linden',
         nightly_cents: 39500, total_cents: 118500, rating: 4.8, distance_to_center_km: 0.3,
@@ -201,20 +201,20 @@ export const trips: Card = {
   trips: [
     trip({}),
     trip({ id: 6, status: 'sent_for_review', confirmation_code: 'SIM-LON-1190', title: 'London', dates: '14–16 Dec 2026', outbound: null, return_flight: null, hotel: hotel({ id: 'h-lon', name: 'The Hoxton, Holborn', city: 'London', check_in: '2026-12-14', check_out: '2026-12-16', nightly_cents: 24500, total_cents: 49000, currency: 'GBP' }), total_cents: 49000, currency: 'GBP' }),
-    trip({ id: 5, status: 'cancelled', confirmation_code: 'SIM-PAR-0457', title: 'Tel Aviv to Paris', dates: '2 Dec 2026', return_flight: null, hotel: null, outbound: flight({ id: 'f-af1621', airline: 'Air France', flight_number: 'AF1621', destination: 'CDG', depart_at: '2026-12-02T06:00:00', arrive_at: '2026-12-02T10:05:00', price_cents: 32100 }), total_cents: 32100 }),
-    trip({ id: 4, confirmation_code: 'SIM-ROM-3310', title: undefined, dates: undefined, return_flight: null, hotel: null, outbound: flight({ id: 'f-az809', airline: 'ITA Airways', flight_number: 'AZ809', destination: 'FCO', depart_at: '2026-12-20T16:20:00', arrive_at: '2026-12-20T19:30:00', price_cents: 24800 }), total_cents: 24800 }),
+    trip({ id: 5, status: 'cancelled', confirmation_code: 'SIM-PAR-0457', title: 'Tel Aviv to Paris', dates: '2 Dec 2026', return_flight: null, hotel: null, outbound: flight({ id: 'f-af1621', airline: 'Air France', flight_number: 'AF 1621', destination: 'CDG', depart_at: '2026-12-02T06:00:00', arrive_at: '2026-12-02T10:05:00', price_cents: 32100 }), total_cents: 32100 }),
+    trip({ id: 4, confirmation_code: 'SIM-ROM-3310', title: undefined, dates: undefined, return_flight: null, hotel: null, outbound: flight({ id: 'f-az809', airline: 'ITA Airways', flight_number: 'AZ 809', destination: 'FCO', depart_at: '2026-12-20T16:20:00', arrive_at: '2026-12-20T19:30:00', price_cents: 24800 }), total_cents: 24800 }),
   ],
 };
 
-const expense = (over: Partial<Expense>): Expense => ({ id: 1, trip_id: 7, description: 'EL AL LY2371, TLV to BER', amount_cents: 28400, currency: 'EUR', created_at: '2026-11-29T18:00:00+00:00', ...over });
+const expense = (over: Partial<Expense>): Expense => ({ id: 1, trip_id: 7, description: 'El Al LY 2371, TLV to BER', amount_cents: 28400, currency: 'EUR', created_at: '2026-11-29T18:00:00+00:00', ...over });
 
 export const expenses: Card = {
   kind: 'expenses',
   expenses: [
     expense({}),
-    expense({ id: 2, description: 'EL AL LY2372, BER to TLV', amount_cents: 26900 }),
+    expense({ id: 2, description: 'El Al LY 2372, BER to TLV', amount_cents: 26900 }),
     expense({ id: 3, description: 'Motel One Berlin-Alexanderplatz, 3 nights', amount_cents: 35700 }),
-    expense({ id: 4, trip_id: 5, description: 'Air France AF1621, TLV to CDG', amount_cents: 32100, created_at: '2026-11-27T09:00:00+00:00' }),
+    expense({ id: 4, trip_id: 5, description: 'Air France AF 1621, TLV to CDG', amount_cents: 32100, created_at: '2026-11-27T09:00:00+00:00' }),
     expense({ id: 5, trip_id: 5, description: 'Refund: trip 5 cancelled', amount_cents: -32100, created_at: '2026-11-28T09:00:00+00:00' }),
   ],
   total_cents: 91000,
