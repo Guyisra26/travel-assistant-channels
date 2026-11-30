@@ -38,6 +38,7 @@ describe('CardView', () => {
     expect(html).toContain('Refund');
     expect(html).toContain('€611');
     expect(html).toContain('Keep trip');
+    expect(html).toContain('Confirm cancellation');
   });
 
   it('marks a cancelled trip in the trips card', () => {

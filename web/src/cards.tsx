@@ -198,7 +198,7 @@ const WORDING: Record<ProposalKind, { title: string; pending: string; confirm: s
   trip_cancellation: {
     title: 'Trip cancellation',
     pending: 'Not cancelled yet.',
-    confirm: 'Cancel trip',
+    confirm: 'Confirm cancellation',
     keep: 'Keep trip',
     done: 'Trip cancelled',
     simulated: 'Simulated cancellation: nothing was refunded.',
