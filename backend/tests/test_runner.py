@@ -5,7 +5,7 @@ import pytest
 from pydantic_ai.messages import ModelRequest, ModelResponse, ToolCallPart, ToolReturnPart
 
 from app.assistant.agent import build_agent
-from app.assistant.runner import APOLOGY, CardReady, Reply, Runner, ToolCalled
+from app.assistant.runner import APOLOGY, TOO_FAST, CardReady, Reply, Runner, ToolCalled
 from app.domain.policy import check_flight, check_hotel
 from app.services.booking import Booking
 from app.services.catalog import Catalog
@@ -187,6 +187,27 @@ async def test_a_turn_that_takes_too_long_gets_the_apology_and_frees_the_convers
     assert store.context("slack:U1") == []
     # The conversation's lock was released: the next turn runs.
     assert await runner.run_turn("slack:U1", "hello again") == Reply("back to normal", ok=True)
+
+
+async def test_the_21st_turn_in_five_minutes_is_refused_without_calling_the_model(tmp_path):
+    clock = [0.0]
+    script = scripted("ok")
+    runner = make_runner(tmp_path, script.model, now=lambda: clock[0])
+    for n in range(20):
+        assert (await runner.run_turn("slack:U1", f"message {n}")).ok
+    store = stored(tmp_path)
+    context = store.context("slack:U1")
+    clock[0] = 299.9  # all 20 are still within the last five minutes
+    assert await runner.run_turn("slack:U1", "one too many") == Reply(TOO_FAST, ok=False)
+    assert len(script.messages_seen) == 20  # the model was not called
+    assert [(m.role, m.text, m.status) for m in store.history("slack:U1")][-2:] == [
+        ("user", "one too many", "ok"),
+        ("assistant", TOO_FAST, "error"),
+    ]
+    assert store.context("slack:U1") == context
+    assert (await runner.run_turn("slack:U2", "hi")).ok  # another conversation has its own count
+    clock[0] = 300.0  # the first 20 are now five minutes old
+    assert (await runner.run_turn("slack:U1", "calm again")).ok
 
 
 async def test_two_rejected_tool_calls_in_a_row_do_not_end_the_conversation(tmp_path):

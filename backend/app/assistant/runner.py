@@ -17,7 +17,8 @@ ever being shown it.
 
 import asyncio
 import logging
-from collections import defaultdict
+import time
+from collections import defaultdict, deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
@@ -33,6 +34,8 @@ from app.storage.conversations import Conversations
 log = logging.getLogger(__name__)
 
 APOLOGY = "Something went wrong on my side and I could not finish that. Nothing was lost; please try again."
+TOO_FAST = "You are sending messages too fast. Please wait a minute and try again."
+RATE_LIMIT, RATE_WINDOW = 20, 300  # at most 20 turns per conversation in any 300 seconds
 
 
 @dataclass(frozen=True)
@@ -79,6 +82,7 @@ class Runner:
         booking: Booking,
         today: Callable[[], date] = date.today,
         turn_timeout: float = 90,  # seconds; a model that hangs longer gets the apology instead of holding the conversation
+        now: Callable[[], float] = time.monotonic,  # seconds, for the rate limit
     ) -> None:
         self._agent = agent
         self._conversations = conversations
@@ -86,6 +90,10 @@ class Runner:
         self._booking = booking
         self._today = today
         self._turn_timeout = turn_timeout
+        self._now = now
+        # When each conversation's last RATE_LIMIT turns started, oldest first.
+        # shortcut: per-process and per key only; a real deployment would limit per IP at the proxy.
+        self._recent: defaultdict[str, deque[float]] = defaultdict(lambda: deque(maxlen=RATE_LIMIT))
         # One lock per conversation: two messages in the same conversation are
         # answered one after the other, so the second sees the first's result.
         self._locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
@@ -99,12 +107,19 @@ class Runner:
         The user's message is always saved for display. If anything fails, the
         user gets an apology, which is saved for display with status "error",
         and nothing enters the model's context, so a failed turn leaves no
-        half-finished messages for the model to see.
+        half-finished messages for the model to see. Past RATE_LIMIT turns in
+        RATE_WINDOW seconds the model is not called: the user gets TOO_FAST, saved
+        the same way.
 
         `on_event` is told of each tool call and each card while the turn runs.
         """
         async with self._locks[key]:
             self._conversations.add_message(key, "user", text)
+            recent, now = self._recent[key], self._now()
+            if len(recent) == RATE_LIMIT and now - recent[0] < RATE_WINDOW:  # the window already holds RATE_LIMIT turns
+                self._conversations.add_message(key, "assistant", TOO_FAST, status="error")
+                return Reply(TOO_FAST, ok=False)
+            recent.append(now)  # the deque drops the oldest
             deps = Deps(
                 user_id=key, channel=key.split(":", 1)[0], catalog=self._catalog, booking=self._booking, today=self._today()
             )
