@@ -28,6 +28,11 @@ _TERMINAL = (
     "label and reason exactly as given, and its key numbers (price, times, stops; or price a night, rating, distance). "
     "To book, change or cancel a trip, the user types `confirm` (or `cancel` to drop the proposal)."
 )
+# The model's own history still shows a proposal as pending after the user confirmed it by button; without this it warns about a "second" booking.
+_DECIDED = (
+    "A proposal from earlier in the conversation that is not listed as pending here is closed: the user already "
+    "confirmed it (then its trip is listed above), cancelled it, or it expired. Do not mention it again."
+)
 _CHANNEL_NOTES = {"web": _CARDS, "slack": _CARDS, "terminal": _TERMINAL}
 
 
@@ -58,6 +63,6 @@ def build_agent(model: Model | str | None = None) -> Agent[Deps, str]:
     def current_state(ctx: RunContext[Deps]) -> str:
         # Read from the database on every request: what is booked is decided by confirm, not by the conversation.
         state = ctx.deps.booking.state_for(ctx.deps.user_id)
-        return f"Current state (from the system, always trust this over the conversation):\n{state}" if state else ""
+        return f"Current state (from the system, always trust this over the conversation):\n{state}\n{_DECIDED}" if state else ""
 
     return agent
