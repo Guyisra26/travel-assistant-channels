@@ -327,7 +327,7 @@ def test_a_badly_signed_slack_event_is_rejected_and_never_answered(tmp_path):
 def test_a_badly_signed_slack_button_click_is_rejected_and_nothing_is_booked(tmp_path):
     app, _ = make_slack_app(tmp_path, scripted("never"))
     key = "slack:T1:U1"
-    booking = Booking(Bookings(connect(tmp_path / "web.db")))
+    booking = Booking(Bookings(connect(tmp_path / "web.db")), now=Clock())
     booking.remember_offers(key, [p.offer for p in Catalog(FallbackProvider()).hotels("Berlin", date(2026, 12, 7), date(2026, 12, 9))])
     proposal_id = booking.propose_trip(key, hotel_offer_id=IN_POLICY_HOTEL).proposal.id
     # A block_actions payload as Slack sends it: form-encoded, the JSON in the "payload" field.

@@ -103,7 +103,11 @@ class SlackChannel:
             # Wait for every progress line first, so a late one can never overwrite
             # the answer. A failed progress line is only cosmetic, so it is not raised.
             await asyncio.gather(*progress, return_exceptions=True)
-            await client.chat_update(channel=channel, ts=ts, text=reply.text, blocks=blocks_for_reply(reply.text, reply.cards))
+            try:
+                await client.chat_update(channel=channel, ts=ts, text=reply.text, blocks=blocks_for_reply(reply.text, reply.cards))
+            except Exception:  # noqa: BLE001 - Slack refused the cards; the text alone must still replace "Working on it"
+                log.exception("slack_blocks_rejected conversation=%s", key)
+                await client.chat_update(channel=channel, ts=ts, text=reply.text)
         except Exception:  # noqa: BLE001 - Slack refused a call; whatever the runner saved stays saved
             log.exception("slack_delivery_failed conversation=%s", key)
 

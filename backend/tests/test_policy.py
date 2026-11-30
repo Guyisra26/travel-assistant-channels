@@ -67,6 +67,9 @@ def test_a_hotel_above_the_nightly_cap_is_a_soft_violation_naming_both_numbers()
     assert result.message == "Hotels are capped at €200 a night; this one is €245 a night."
 
 
-@pytest.mark.parametrize(("cents", "shown"), [(60_000, "€600"), (60_001, "€600.01"), (0, "€0"), (-4_000, "-€40"), (-4_050, "-€40.50")])
+@pytest.mark.parametrize(("cents", "shown"), [
+    (60_000, "€600"), (60_001, "€600.01"), (0, "€0"), (5, "€0.05"), (-5, "-€0.05"), (-4_000, "-€40"), (-4_050, "-€40.50"),
+    (-60_001, "-€600.01"),
+])
 def test_euros(cents, shown):
     assert euros(cents) == shown

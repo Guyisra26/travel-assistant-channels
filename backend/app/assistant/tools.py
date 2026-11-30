@@ -22,11 +22,13 @@ from app.assistant.deps import Deps
 from app.domain.policy import check_flight, check_hotel
 from app.services import airports
 from app.services.airports import UnknownLocation
-from app.services.booking import BookingError, ProposeOutcome
+from app.services.booking import MAX_NIGHTS, BookingError, ProposeOutcome
 
 
 def _unknown(error: UnknownLocation) -> ModelRetry:
-    return ModelRetry(f'Unknown location: "{error.text}". Ask the user which city or airport they mean.')
+    return ModelRetry(
+        f'Unknown location: "{error.text}". Supported cities: {", ".join(airports.CITIES)}. Ask the user which city or airport they mean.'
+    )
 
 
 def _require_not_past(field: str, day: date, today: date) -> None:
@@ -64,6 +66,8 @@ async def search_hotels(ctx: RunContext[Deps], city: str, check_in: date, check_
     _require_not_past("check_in", check_in, ctx.deps.today)
     if check_out <= check_in:
         raise ModelRetry("check_out must be after check_in. Ask the user for the dates.")
+    if (check_out - check_in).days > MAX_NIGHTS:
+        raise ModelRetry(f"A hotel stay can be at most {MAX_NIGHTS} nights. Ask the user for shorter dates.")
     try:
         picks = ctx.deps.catalog.hotels(city, check_in, check_out)
     except UnknownLocation as error:

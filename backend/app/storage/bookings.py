@@ -9,6 +9,7 @@ strings); turning them into domain objects is the service's job.
 """
 
 import sqlite3
+from collections.abc import Sequence
 
 _PROPOSAL_COLUMNS = (
     "id", "user_id", "kind", "status", "plan_json", "total_cents", "currency", "requires_review",
@@ -33,9 +34,16 @@ class Bookings:
             "SELECT kind, offer_json FROM offers_seen WHERE user_id = ? AND offer_id = ?", (user_id, offer_id)
         ).fetchone()
 
-    def add_proposal(self, row: dict) -> None:
-        """Save a new pending proposal; `row` has a value for each of _PROPOSAL_COLUMNS."""
+    def add_proposal(self, row: dict, replaces: Sequence[str]) -> None:
+        """Save a new pending proposal and cancel this user's pending proposals in `replaces`, in one transaction.
+
+        `row` has a value for each of _PROPOSAL_COLUMNS.
+        """
         with self._conn:
+            self._conn.executemany(
+                "UPDATE proposals SET status = 'cancelled', decided_at = ? WHERE id = ? AND user_id = ? AND status = 'pending'",
+                [(row["created_at"], proposal_id, row["user_id"]) for proposal_id in replaces],
+            )
             self._conn.execute(
                 f"INSERT INTO proposals ({', '.join(_PROPOSAL_COLUMNS)}) VALUES ({', '.join(':' + c for c in _PROPOSAL_COLUMNS)})",
                 row,

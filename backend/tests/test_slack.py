@@ -1,6 +1,6 @@
 import asyncio
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 from pydantic_ai.messages import ToolCallPart
@@ -22,6 +22,7 @@ from app.storage.db import connect
 from tests.fakes import broken_model, scripted
 
 FLIGHT_ARGS = {"origin": "Tel Aviv", "destination": "Berlin", "day": "2026-12-07"}
+NOW = datetime(2026, 11, 29, 10, tzinfo=UTC)
 
 
 class RecordingClient:
@@ -55,8 +56,17 @@ class UpdateFailsClient(RecordingClient):
         raise SlackApiError("The request to the Slack API failed.", {"ok": False, "error": "message_not_found"})
 
 
+class BlocksRejectedClient(RecordingClient):
+    """Slack refuses any update with blocks (a card it cannot show) and takes plain text."""
+
+    async def chat_update(self, **kwargs) -> dict:
+        if "blocks" in kwargs:
+            raise SlackApiError("The request to the Slack API failed.", {"ok": False, "error": "invalid_blocks"})
+        return await super().chat_update(**kwargs)
+
+
 def make_channel(tmp_path, model) -> SlackChannel:
-    conversations, booking = Conversations(connect(tmp_path / "slack.db")), Booking(Bookings(connect(tmp_path / "slack.db")))
+    conversations, booking = Conversations(connect(tmp_path / "slack.db")), Booking(Bookings(connect(tmp_path / "slack.db")), now=lambda: NOW)
     runner = Runner(
         agent=build_agent(model),
         conversations=conversations,
@@ -192,6 +202,14 @@ async def test_a_slack_failure_does_not_raise_and_the_turn_is_still_saved(tmp_pa
     assert any(record.exc_info for record in caplog.records)  # logged with its traceback
 
 
+async def test_a_rejected_card_still_replaces_the_placeholder_with_the_reply_text(tmp_path, caplog):
+    channel = make_channel(tmp_path, scripted(ToolCallPart("search_flights", FLIGHT_ARGS), "Three picks.").model)
+    client = BlocksRejectedClient()
+    await channel.handle_message(dm("flights to Berlin on Dec 7"), "T1", client)
+    assert updates(client)[-1] == {"channel": "D1", "ts": "ts-1", "text": "Three picks."}
+    assert any(record.exc_info for record in caplog.records)  # the rejected card is logged
+
+
 async def test_over_long_text_is_refused_and_nothing_is_saved(tmp_path):
     script = scripted("never")
     channel = make_channel(tmp_path, script.model)
@@ -233,7 +251,7 @@ def store(tmp_path) -> Bookings:
 
 def redrawn(tmp_path) -> dict:
     """The chat_update a click should make: the stored reply, its cards as they are now."""
-    booking = Booking(Bookings(connect(tmp_path / "slack.db")))
+    booking = Booking(Bookings(connect(tmp_path / "slack.db")), now=lambda: NOW)
     [message] = [m for m in Conversations(connect(tmp_path / "slack.db")).history(KEY) if m.cards]
     return {"channel": "D1", "ts": "ts-1", "text": REPLY, "blocks": blocks_for_reply(REPLY, refresh(message.cards, booking, KEY))}
 
@@ -295,7 +313,7 @@ async def test_a_click_by_anyone_else_books_nothing_and_reveals_nothing(tmp_path
 
 async def test_a_proposal_with_no_stored_message_gets_its_outcome_as_a_new_message(tmp_path):
     channel = make_channel(tmp_path, scripted("never").model)
-    booking = Booking(Bookings(connect(tmp_path / "slack.db")))
+    booking = Booking(Bookings(connect(tmp_path / "slack.db")), now=lambda: NOW)
     booking.remember_offers(KEY, HOTELS)
     proposal_id = booking.propose_trip(KEY, hotel_offer_id=IN_POLICY_HOTEL).proposal.id
     client = RecordingClient()

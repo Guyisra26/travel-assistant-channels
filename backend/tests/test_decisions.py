@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 
@@ -17,7 +17,7 @@ KEY = "web:alice"
 def setup(tmp_path) -> tuple[Booking, Conversations, str]:
     """A booking service and a conversation store over one database, and one pending proposal of KEY's."""
     conn = connect(tmp_path / "d.db")
-    booking = Booking(Bookings(conn))
+    booking = Booking(Bookings(conn), now=lambda: datetime(2026, 11, 29, 10, tzinfo=UTC))
     picks = Catalog(FallbackProvider()).flights("Tel Aviv", "Berlin", date(2026, 12, 7))
     booking.remember_offers(KEY, [p.offer for p in picks])
     return booking, Conversations(conn), booking.propose_trip(KEY, flight_offer_id=picks[0].offer.id).proposal.id

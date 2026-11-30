@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 from pydantic_ai.messages import RetryPromptPart, ToolCallPart, ToolReturnPart
@@ -15,10 +15,11 @@ from app.storage.db import connect
 from tests.fakes import scripted
 
 TODAY = date(2026, 11, 29)
+NOW = datetime(2026, 11, 29, 10, tzinfo=UTC)
 
 
 def deps(booking: Booking | None = None) -> Deps:
-    booking = booking or Booking(Bookings(connect(":memory:")))
+    booking = booking or Booking(Bookings(connect(":memory:")), now=lambda: NOW)
     return Deps(user_id="u1", channel="web", catalog=Catalog(FallbackProvider()), booking=booking, today=TODAY)
 
 
@@ -124,7 +125,7 @@ async def test_each_pick_carries_the_policy_code_decided():
 
 
 async def test_searched_offers_can_be_proposed_and_nothing_is_booked():
-    booking = Booking(Bookings(connect(":memory:")))
+    booking = Booking(Bookings(connect(":memory:")), now=lambda: NOW)
     script = scripted(HOTELS_BERLIN, "searched")
     await build_agent(script.model).run("hotels", deps=deps(booking))
     [hotel_id] = [p.offer.id for p in Catalog(FallbackProvider()).hotels("Berlin", date(2026, 12, 7), date(2026, 12, 9))
@@ -139,7 +140,7 @@ async def test_searched_offers_can_be_proposed_and_nothing_is_booked():
 
 
 async def test_an_out_of_policy_proposal_asks_for_a_reason_or_is_blocked():
-    booking = Booking(Bookings(connect(":memory:")))
+    booking = Booking(Bookings(connect(":memory:")), now=lambda: NOW)
     pricey = HotelOffer(id="H-PRICEY", name="Grand", city="Berlin", check_in=date(2026, 12, 7), check_out=date(2026, 12, 8),
                         nightly_cents=30_000, total_cents=30_000, currency="EUR", rating=4.8, distance_to_center_km=0.2,
                         lat=None, lng=None, source="fallback")
@@ -173,6 +174,7 @@ async def test_unknown_city_is_sent_back_to_the_model_not_raised():
     call = ToolCallPart("search_hotels", {"city": "Atlantis", "check_in": "2026-12-07", "check_out": "2026-12-09"})
     result = await build_agent(scripted(call, "Which city did you mean?").model).run("hotels in Atlantis", deps=deps())
     assert 'Unknown location: "Atlantis"' in retry_prompts(result)[0]
+    assert "Supported cities: Amsterdam, Athens, Barcelona, Berlin," in retry_prompts(result)[0]
     assert result.output == "Which city did you mean?"
 
 
@@ -186,6 +188,12 @@ async def test_same_origin_and_destination_is_rejected():
     call = ToolCallPart("search_flights", {"origin": "Berlin", "destination": "BER", "day": "2026-12-07"})
     result = await build_agent(scripted(call, "Where to?").model).run("flights", deps=deps())
     assert "Origin and destination are the same" in retry_prompts(result)[0]
+
+
+async def test_a_stay_over_30_nights_is_rejected():
+    call = ToolCallPart("search_hotels", {"city": "Berlin", "check_in": "2026-12-07", "check_out": "2027-01-07"})
+    result = await build_agent(scripted(call, "Shorter?").model).run("hotels", deps=deps())
+    assert "at most 30 nights" in retry_prompts(result)[0]
 
 
 async def test_checkout_before_checkin_is_rejected():

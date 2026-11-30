@@ -41,6 +41,7 @@ _AIRPORTS = [
     Airport(code="ORD", city="Chicago", country="United States", lat=41.9742, lng=-87.9073),
     Airport(code="YYZ", city="Toronto", country="Canada", lat=43.6777, lng=-79.6248),
 ]
+CITIES = sorted({a.city for a in _AIRPORTS})  # every city we know, A to Z
 
 # City centres, for placing hotels and measuring "distance to center".
 _CITY_CENTERS = {
