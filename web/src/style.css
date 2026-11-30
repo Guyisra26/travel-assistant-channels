@@ -44,6 +44,15 @@
   .pick-action { justify-content: flex-end; gap: 0.75rem; }
 }
 
+/* Proposal footer: total above full-width buttons on a phone, total left and buttons right when there is room. */
+.proposal-footer { display: grid; gap: 0.75rem; }
+.proposal-footer:empty { display: none; }
+.proposal-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
+@container (min-width: 30rem) {
+  .proposal-footer { grid-template-columns: 1fr auto; align-items: center; }
+  .proposal-buttons { display: flex; }
+}
+
 /* Button labels: the short one on a phone-width card, the full one when there is room. */
 .label-long { display: none; }
 @container (min-width: 30rem) {

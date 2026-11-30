@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { CardView } from './cards';
+import { CardView, proposalChip } from './cards';
 import type { Card } from './types';
 
 const render = (card: unknown, choose: { answer?: string | null; live?: boolean } = {}) =>
@@ -60,6 +60,18 @@ describe('CardView', () => {
     expect(html).toContain('Confirm cancellation');
   });
 
+  it('reads a confirmed proposal as a receipt: code once, the simulated note once', () => {
+    const html = render(proposal({ status: 'confirmed', confirmation_code: 'SIM-BER-4821' }));
+    expect(html.match(/SIM-BER-4821/g)).toHaveLength(1);
+    expect(html.match(/nothing was purchased/g)).toHaveLength(1);
+    expect(html).not.toContain('Confirm booking');
+  });
+
+  it('strikes the replaced flight through next to the new one', () => {
+    const html = render(proposal({ proposal_kind: 'flight_change', changed_leg: 'outbound', difference_cents: 4000, previous_flight: flight('f0', 'LY 2373', 26000) }));
+    expect(html).toMatch(/<del>EL AL LY 2373/);
+  });
+
   it('shows an expired pending proposal as expired, with no buttons', () => {
     const html = render(proposal({ expires_at: '2020-01-01T00:00:00Z' }));
     expect(html).toContain('Expired');
@@ -82,5 +94,18 @@ describe('CardView', () => {
   it('shows no total when the expenses mix currencies', () => {
     const html = render({ kind: 'expenses', expenses: [expense(1, 'EUR'), expense(2, 'USD')], total_cents: 0, currency: null });
     expect(html).not.toContain('Total');
+  });
+});
+
+describe('proposalChip', () => {
+  it('says what the status means for each kind, green only when done', () => {
+    expect(proposalChip('trip', 'pending')).toEqual({ label: 'Proposed', tone: 'route' });
+    expect(proposalChip('trip', 'confirmed')).toEqual({ label: 'Booked', tone: 'success' });
+    expect(proposalChip('flight_change', 'confirmed')).toEqual({ label: 'Changed', tone: 'success' });
+    expect(proposalChip('trip_cancellation', 'confirmed')).toEqual({ label: 'Trip cancelled', tone: 'success' });
+    expect(proposalChip('trip', 'sent_for_review')).toEqual({ label: 'Sent for review', tone: 'caution' });
+    expect(proposalChip('trip', 'cancelled')).toEqual({ label: 'Cancelled', tone: 'muted' });
+    expect(proposalChip('trip_cancellation', 'cancelled')).toEqual({ label: 'Dropped', tone: 'muted' });
+    expect(proposalChip('flight_change', 'expired')).toEqual({ label: 'Expired', tone: 'muted' });
   });
 });

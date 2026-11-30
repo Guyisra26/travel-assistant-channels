@@ -220,45 +220,77 @@ function HotelPick({ label, reason, offer: h, policy, action }: PickProps<HotelO
 
 const expiryTime = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
 
-/** The words that change with what confirming does. Statuses mean the same for every kind. */
-const WORDING: Record<ProposalKind, { title: string; pending: string; confirm: string; keep: string; done: string; simulated: string; dropped: string; expired: string }> = {
+type Tone = 'route' | 'success' | 'caution' | 'danger' | 'muted';
+const TONES: Record<Tone, string> = {
+  route: 'bg-route-tint text-route-dark',
+  success: 'bg-success-tint text-success',
+  caution: 'bg-caution-tint text-caution',
+  danger: 'bg-danger-tint text-danger',
+  muted: 'bg-paper text-muted ring-1 ring-inset ring-rule',
+};
+export type Chip = { label: string; tone: Tone };
+
+function StatusChip({ chip }: { chip: Chip }) {
+  return <span className={`shrink-0 rounded px-2 py-0.5 text-xs font-semibold ${TONES[chip.tone]}`}>{chip.label}</span>;
+}
+
+/** A proposal's status as one word. Green only once the thing asked for is done: booked, changed, cancelled. */
+export function proposalChip(kind: ProposalKind, status: TripProposal['status']): Chip {
+  switch (status) {
+    case 'pending':
+      return { label: 'Proposed', tone: 'route' };
+    case 'confirmed':
+      return { label: { trip: 'Booked', flight_change: 'Changed', trip_cancellation: 'Trip cancelled' }[kind], tone: 'success' };
+    case 'sent_for_review':
+      return { label: 'Sent for review', tone: 'caution' };
+    case 'cancelled':
+      return { label: kind === 'trip' ? 'Cancelled' : 'Dropped', tone: 'muted' };
+    case 'expired':
+      return { label: 'Expired', tone: 'muted' };
+  }
+}
+
+/** The words that change with what confirming does. A button label has a full form and a short one for phone width. */
+const WORDING: Record<ProposalKind, { eyebrow: string; confirm: [string, string]; keep: [string, string]; simulated: string; cancelled: string; expired: string }> = {
   trip: {
-    title: 'Trip proposal',
-    pending: 'Not booked yet.',
-    confirm: 'Confirm booking',
-    keep: 'Cancel proposal',
-    done: 'Booked',
-    simulated: 'Simulated booking: nothing was purchased.',
-    dropped: 'Cancelled. Nothing was booked.',
-    expired: 'Expired. Ask for a new proposal to book this trip.',
+    eyebrow: 'Trip proposal',
+    confirm: ['Confirm booking', 'Confirm'],
+    keep: ['Cancel proposal', 'Cancel'],
+    simulated: 'Simulated booking, nothing was purchased.',
+    cancelled: 'Nothing was booked.',
+    expired: 'Ask for a new proposal to book this trip.',
   },
   flight_change: {
-    title: 'Flight change',
-    pending: 'Not changed yet.',
-    confirm: 'Confirm change',
-    keep: 'Keep current flight',
-    done: 'Flight changed',
-    simulated: 'Simulated change: nothing was charged or refunded.',
-    dropped: 'Dropped. Your flight was not changed.',
-    expired: 'Expired. Ask again to change this flight.',
+    eyebrow: 'Flight change',
+    confirm: ['Confirm change', 'Confirm'],
+    keep: ['Keep current flight', 'Keep flight'],
+    simulated: 'Simulated change, nothing was charged or refunded.',
+    cancelled: 'Your flight was not changed.',
+    expired: 'Ask again to change this flight.',
   },
   trip_cancellation: {
-    title: 'Trip cancellation',
-    pending: 'Not cancelled yet.',
-    confirm: 'Confirm cancellation',
-    keep: 'Keep trip',
-    done: 'Trip cancelled',
-    simulated: 'Simulated cancellation: nothing was refunded.',
-    dropped: 'Dropped. Your trip was not cancelled.',
-    expired: 'Expired. Ask again to cancel this trip.',
+    eyebrow: 'Trip cancellation',
+    confirm: ['Confirm cancellation', 'Confirm'],
+    keep: ['Keep trip', 'Keep trip'],
+    simulated: 'Simulated cancellation, nothing was refunded.',
+    cancelled: 'Your trip was not cancelled.',
+    expired: 'Ask again to cancel this trip.',
   },
 };
+
+const Label = ({ text: [long, short] }: { text: [string, string] }) => (
+  <>
+    <span className="label-long">{long}</span>
+    <span className="label-short">{short}</span>
+  </>
+);
 
 /** "+€40" or "-€25": a fare difference always shows its sign. */
 const signedMoney = (cents: number, currency: string) => `${cents > 0 ? '+' : ''}${formatMoney(cents, currency)}`;
 
 /**
- * A trip to confirm. The buttons call the server directly; the card shown is always the server's latest copy.
+ * A trip to confirm, drawn as a small checkout: what it is and its status, the lines, the total, the decision.
+ * Once confirmed it reads as a receipt. The buttons call the server directly; the card shown is the server's latest copy.
  * At most two buttons and a few fields, so the same card can be drawn in Slack.
  */
 function ProposalCard({ proposal: p, onDecide, disabled }: { proposal: TripProposal; onDecide: Decide; disabled: boolean }) {
@@ -272,15 +304,16 @@ function ProposalCard({ proposal: p, onDecide, disabled }: { proposal: TripPropo
     const timer = setTimeout(redraw, Math.min(left + 250, 2 ** 31 - 1));
     return () => clearTimeout(timer);
   }, [p.status, p.expires_at]);
-  // The server marks a proposal expired after 30 minutes; grey it out here too once the time has passed.
+  // The server marks a proposal expired after a while; grey it out here too once the time has passed.
   const status = p.status === 'pending' && Date.parse(p.expires_at) <= Date.now() ? 'expired' : p.status;
   const review = p.policy.level === 'soft';
   const kind = p.proposal_kind ?? 'trip';
   const words = WORDING[kind];
   const sample = [p.outbound, p.return_flight, p.hotel, p.previous_flight].some((offer) => offer?.source === 'fallback');
   const closed = status === 'cancelled' || status === 'expired';
-  const was = p.previous_flight ? <FlightLine title="Was" flight={p.previous_flight} muted /> : null;
-  const statusLine = { confirmed: `${words.done}.`, sent_for_review: 'Sent for manager review.', cancelled: words.dropped, expired: words.expired };
+  const strike = closed ? 'line-through' : '';
+  const eyebrow = `${words.eyebrow}${kind !== 'trip' && p.trip_id != null ? `, trip ${p.trip_id}` : ''}`;
+  const refund = p.difference_cents != null ? -p.difference_cents : p.total_cents;
 
   async function decide(action: 'confirm' | 'cancel') {
     setWorking(action);
@@ -289,126 +322,134 @@ function ProposalCard({ proposal: p, onDecide, disabled }: { proposal: TripPropo
   }
 
   return (
-    <article className={`overflow-hidden rounded-lg border bg-white ${status === 'pending' ? 'border-route/50' : 'border-rule'} ${closed ? 'text-muted' : ''}`}>
-      <header className={`px-4 pb-2 pt-3 ${status === 'pending' ? 'bg-route-tint' : ''}`}>
-        <div className="flex items-baseline justify-between gap-3">
-          <h3 className={`text-sm font-semibold ${status === 'pending' ? 'text-route-dark' : ''}`}>
-            {words.title}
-            {kind !== 'trip' && p.trip_id != null ? `, trip ${p.trip_id}` : ''}
-          </h3>
-          <SampleTag show={sample} />
-        </div>
-        <p className="mt-0.5 text-xs text-muted">
-          {status === 'pending' ? `${words.pending} Expires at ${expiryTime.format(new Date(p.expires_at))}.` : statusLine[status]}
-        </p>
-      </header>
+    <div className="cq">
+      <CardShell>
+        <header className="border-b border-rule px-4 pb-3 pt-3">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs text-muted">{eyebrow}</p>
+              {p.title ? <h3 className="font-semibold">{p.title}</h3> : null}
+              {p.dates ? <p className="text-xs text-muted">{p.dates}</p> : null}
+            </div>
+            <div className="flex flex-col items-end gap-1">
+              <StatusChip chip={proposalChip(kind, status)} />
+              <SampleTag show={sample} />
+            </div>
+          </div>
+          {kind === 'flight_change' && p.difference_cents != null ? (
+            <p className="mt-2">
+              <span className="text-xs text-muted">Fare difference </span>
+              <span className={`${HERO_PRICE} ${strike}`}>{signedMoney(p.difference_cents, p.currency)}</span>
+            </p>
+          ) : null}
+          {kind === 'trip_cancellation' ? (
+            <p className="mt-2">
+              <span className="text-xs text-muted">Refund </span>
+              <span className={`${HERO_PRICE} ${strike}`}>{formatMoney(refund, p.currency)}</span>
+            </p>
+          ) : null}
+        </header>
 
-      <dl className="divide-y divide-rule px-4">
-        {p.outbound ? <FlightLine title="Outbound" flight={p.outbound} /> : null}
-        {p.changed_leg === 'outbound' ? was : null}
-        {p.return_flight ? <FlightLine title="Return" flight={p.return_flight} /> : null}
-        {p.changed_leg !== 'outbound' ? was : null}
-        {p.hotel ? <HotelLine hotel={p.hotel} /> : null}
-      </dl>
+        <dl className={`divide-y divide-rule px-4 ${closed || (kind === 'trip_cancellation' && status === 'confirmed') ? 'text-muted' : ''}`}>
+          {p.outbound ? <FlightLine title="Outbound" flight={p.outbound} was={p.changed_leg === 'outbound' ? p.previous_flight : null} /> : null}
+          {p.return_flight ? <FlightLine title="Return" flight={p.return_flight} was={p.changed_leg === 'return' ? p.previous_flight : null} /> : null}
+          {p.hotel ? <HotelLine hotel={p.hotel} /> : null}
+        </dl>
 
-      {review ? (
-        <div className="mx-4 mb-3 rounded-md bg-caution-tint px-3 py-2 text-xs text-caution">
-          <p className="font-semibold">
-            Outside travel policy.{status === 'pending' ? ' Confirming sends it to your manager for review.' : ''}
-          </p>
-          <ul className="mt-1 list-disc pl-4">
-            {p.policy.violations.map((v) => (
-              <li key={v.rule}>{v.message}</li>
-            ))}
-          </ul>
-          {p.business_reason ? <p className="mt-1 text-ink">Your reason: {p.business_reason}</p> : null}
-        </div>
-      ) : null}
-
-      <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-rule px-4 py-2">
-        <ProposalAmount proposal={p} kind={kind} closed={closed} />
-        {status === 'pending' ? (
-          <div className="flex gap-2">
-            <button
-              type="button"
-              disabled={disabled || working !== null}
-              onClick={() => decide('cancel')}
-              className="min-h-11 rounded-md border border-rule px-3 text-sm font-semibold hover:border-muted disabled:opacity-40"
-            >
-              {working === 'cancel' ? 'Sending' : words.keep}
-            </button>
-            <button
-              type="button"
-              disabled={disabled || working !== null}
-              onClick={() => decide('confirm')}
-              className={`min-h-11 rounded-md px-4 text-sm font-semibold text-white disabled:opacity-40 ${
-                kind === 'trip_cancellation' ? 'bg-danger hover:bg-danger/90' : 'bg-route hover:bg-route-dark'
-              }`}
-            >
-              {working === 'confirm' ? 'Sending' : review ? 'Send for manager review' : words.confirm}
-            </button>
+        {review ? (
+          <div className="mx-4 mb-3 rounded-md bg-caution-tint px-3 py-2 text-xs text-caution">
+            <p className="font-semibold">
+              Outside travel policy.{status === 'pending' ? ' Confirming sends it to your manager for review.' : ''}
+            </p>
+            <ul className="mt-1 list-disc pl-4">
+              {p.policy.violations.map((v) => (
+                <li key={v.rule}>{v.message}</li>
+              ))}
+            </ul>
+            {p.business_reason ? <p className="mt-1 text-ink">Your reason: {p.business_reason}</p> : null}
           </div>
         ) : null}
-      </footer>
 
-      {status === 'confirmed' || status === 'sent_for_review' ? (
-        <p className="border-t border-rule px-4 py-2 text-xs">
-          {status === 'confirmed' ? words.done : 'Waiting for manager review'}.
-          {p.confirmation_code ? (
-            <>
-              {' '}Confirmation <span className="font-semibold">{p.confirmation_code}</span>.
-            </>
+        <div className="proposal-footer border-t border-rule px-4 py-3">
+          {kind !== 'trip_cancellation' ? (
+            <div>
+              <span className="text-xs text-muted">{kind === 'flight_change' ? 'New trip total ' : 'Total '}</span>
+              <span className={`${HERO_PRICE} ${strike}`}>{formatMoney(p.total_cents, p.currency)}</span>
+              {status === 'pending' ? <p className="text-xs text-muted">Expires at {expiryTime.format(new Date(p.expires_at))}.</p> : null}
+            </div>
+          ) : status === 'pending' ? (
+            <p className="text-xs text-muted">Expires at {expiryTime.format(new Date(p.expires_at))}.</p>
           ) : null}
-          {p.simulated ? ` ${words.simulated}` : ''}
-        </p>
-      ) : null}
-      {problem ? (
-        <p role="alert" className="border-t border-rule px-4 py-2 text-xs text-danger">
-          {problem}
-        </p>
-      ) : null}
-    </article>
-  );
-}
+          {status === 'pending' ? (
+            <div className="proposal-buttons">
+              <button
+                type="button"
+                disabled={disabled || working !== null}
+                onClick={() => decide('cancel')}
+                className="min-h-11 rounded-md border border-rule bg-white px-3 font-semibold hover:border-muted disabled:opacity-40"
+              >
+                {working === 'cancel' ? 'Sending' : <Label text={words.keep} />}
+              </button>
+              <button
+                type="button"
+                disabled={disabled || working !== null}
+                onClick={() => decide('confirm')}
+                className={`min-h-11 rounded-md px-4 font-semibold disabled:opacity-40 ${
+                  kind === 'trip_cancellation'
+                    ? 'border border-danger bg-white text-danger hover:bg-danger-tint' // destructive, but not a red slab
+                    : 'bg-route text-white hover:bg-route-dark'
+                }`}
+              >
+                {working === 'confirm' ? 'Sending' : <Label text={review ? ['Send for manager review', 'Send for review'] : words.confirm} />}
+              </button>
+            </div>
+          ) : null}
+        </div>
 
-/** The money that matters for the kind: the trip total, the signed fare difference, or the refund. */
-function ProposalAmount({ proposal: p, kind, closed }: { proposal: TripProposal; kind: ProposalKind; closed: boolean }) {
-  const strike = closed ? 'line-through' : '';
-  if (kind === 'flight_change' && p.difference_cents != null) {
-    return (
-      <div className="tabular-nums">
-        <span className="text-xs text-muted">Fare difference </span>
-        <span className={`text-lg font-semibold ${strike}`}>{signedMoney(p.difference_cents, p.currency)}</span>
-        <span className="text-xs text-muted">. New trip total {formatMoney(p.total_cents, p.currency)}</span>
-      </div>
-    );
-  }
-  if (kind === 'trip_cancellation') {
-    return (
-      <div className="tabular-nums">
-        <span className="text-xs text-muted">Refund </span>
-        <span className={`text-lg font-semibold ${strike}`}>
-          {formatMoney(p.difference_cents != null ? -p.difference_cents : p.total_cents, p.currency)}
-        </span>
-      </div>
-    );
-  }
-  return (
-    <div className="tabular-nums">
-      <span className="text-xs text-muted">Total </span>
-      <span className={`text-lg font-semibold ${strike}`}>{formatMoney(p.total_cents, p.currency)}</span>
+        {status === 'confirmed' || status === 'sent_for_review' ? (
+          <div className="border-t border-dashed border-rule px-4 py-3">
+            {status === 'sent_for_review' ? <p className="mb-2">Waiting for your manager's review.</p> : null}
+            {p.confirmation_code ? (
+              <>
+                <p className="text-xs text-muted">Confirmation code</p>
+                <p className="font-mono text-xl font-semibold tracking-wider">{p.confirmation_code}</p>
+              </>
+            ) : null}
+            {p.simulated ? <p className="mt-1 text-xs text-muted">{words.simulated}</p> : null}
+          </div>
+        ) : null}
+        {closed ? <p className="border-t border-rule px-4 py-2 text-xs text-muted">{words[status]}</p> : null}
+        {problem ? (
+          <p role="alert" className="border-t border-rule px-4 py-2 text-xs text-danger">
+            {problem}
+          </p>
+        ) : null}
+      </CardShell>
     </div>
   );
 }
 
-function FlightLine({ title, flight: f, muted = false }: { title: string; flight: FlightOffer; muted?: boolean }) {
+const flightTimes = (f: FlightOffer) => `${clockTime(f.depart_at)} to ${clockTime(f.arrive_at)}`;
+
+/** One flight as a line in a list. `was` is the flight a change replaces: shown struck through under the new one. */
+function FlightLine({ title, flight: f, was }: { title: string; flight: FlightOffer; was?: FlightOffer | null }) {
+  const length = f.duration_minutes ? `, ${formatDuration(f.duration_minutes)}` : '';
   return (
     <Line
-      muted={muted}
       title={title}
       main={`${f.airline} ${f.flight_number}, ${shortDate(f.depart_at)}`}
-      detail={`${f.origin} ${clockTime(f.depart_at)} to ${f.destination} ${clockTime(f.arrive_at)}, ${stopsText(f.stops).toLowerCase()}`}
+      detail={`${f.origin} ${clockTime(f.depart_at)} to ${f.destination} ${clockTime(f.arrive_at)}${length}, ${stopsText(f.stops).toLowerCase()}`}
       price={formatMoney(f.price_cents, f.currency)}
+      extra={
+        was ? (
+          <p className="text-xs text-muted">
+            <span className="sr-only">Replaces </span>
+            <del>
+              {was.airline} {was.flight_number}, {flightTimes(was)}, {formatMoney(was.price_cents, was.currency)}
+            </del>
+          </p>
+        ) : null
+      }
     />
   );
 }
@@ -424,13 +465,14 @@ function HotelLine({ hotel: h }: { hotel: HotelOffer }) {
   );
 }
 
-function Line({ title, main, detail, price, muted = false }: { title: string; main: string; detail: string; price: string; muted?: boolean }) {
+function Line({ title, main, detail, price, extra }: { title: string; main: string; detail: string; price: string; extra?: ReactNode }) {
   return (
-    <div className={`grid grid-cols-[5rem_1fr_auto] gap-x-3 py-2.5 ${muted ? 'text-muted' : ''}`}>
+    <div className="grid grid-cols-[4.5rem_1fr_auto] gap-x-3 py-2.5">
       <dt className="text-xs text-muted">{title}</dt>
-      <dd>
+      <dd className="min-w-0">
         <p className="font-semibold">{main}</p>
         <p className="text-xs text-muted">{detail}</p>
+        {extra}
       </dd>
       <dd className={ROW_PRICE}>{price}</dd>
     </div>
