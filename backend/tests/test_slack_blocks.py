@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime
 import pytest
 
 from app.assistant.cards import card_for
-from app.channels.slack_blocks import MARKDOWN_LIMIT, blocks_for_reply, money
+from app.channels.slack_blocks import MARKDOWN_LIMIT, blocks_for_reply, chosen, money
 from app.domain.policy import check_flight, check_hotel
 from app.services.booking import SIMULATED, SIMULATED_BY_KIND, Booking
 from app.services.catalog import Catalog
@@ -37,39 +37,123 @@ def test_text_only_is_one_markdown_block():
     assert blocks_for_reply("**Three** picks:\n- one", []) == [{"type": "markdown", "text": "**Three** picks:\n- one"}]
 
 
-def test_a_flight_card_shows_each_pick_then_its_reason():
+def sections(blocks: list[dict]) -> list[dict]:
+    return [b for b in blocks if b["type"] == "section"]
+
+
+def choose_buttons(blocks: list[dict]) -> list[dict]:
+    return [b["accessory"] for b in blocks if b.get("accessory", {}).get("action_id") == "pick_choose"]
+
+
+def test_a_flight_card_is_a_header_then_each_pick_after_a_divider_with_a_choose_button_and_its_reason():
     card = flight_card()
     first, second = card["picks"][0], card["picks"][1]
     assert (first["label"], first["offer"]["stops"], first["offer"]["price_cents"]) == ("best_overall", 0, 29600)
     assert (second["label"], second["offer"]["stops"]) == ("cheapest", 1)
     blocks = blocks_for_reply("Three picks.", [card])
     assert blocks[0] == {"type": "markdown", "text": "Three picks."}
-    section, context = blocks[1], blocks[2]
-    assert section["type"] == "section" and section["text"]["type"] == "mrkdwn"
-    for shown in ["Best overall", "El Al LY 303", "TLV → BER", "Mon 07 Dec 12:30", "Mon 07 Dec 16:38", "Nonstop", "Economy", "€296"]:
+    assert blocks[1] == {"type": "header", "text": {"type": "plain_text", "text": "Flights · TLV → BER · Mon 07 Dec"}}
+    assert [b["type"] for b in blocks[2:]] == ["divider", "section", "context"] * len(card["picks"]) + ["context"]
+    section, context = blocks[3], blocks[4]
+    assert section["text"]["type"] == "mrkdwn"
+    assert section["text"]["text"].split("\n")[0] == "*Best overall*"
+    for shown in ["El Al LY 303", "TLV → BER", "Mon 07 Dec 12:30", "Mon 07 Dec 16:38", "Nonstop", "Economy", "€296"]:
         assert shown in section["text"]["text"]
+    assert section["accessory"] == {
+        "type": "button", "action_id": "pick_choose", "text": {"type": "plain_text", "text": "Choose"},
+        "value": "I'll take El Al LY 303 on Mon 7 Dec.",  # the web's sentence for the same pick
+    }
     assert context == {"type": "context", "elements": [{"type": "plain_text", "text": first["reason"]}]}
-    assert "Cheapest" in blocks[3]["text"]["text"]
-    assert "1 stop" in blocks[3]["text"]["text"]
+    assert "Cheapest" in blocks[6]["text"]["text"] and "1 stop" in blocks[6]["text"]["text"]
     assert "best_overall" not in rendered(blocks[1:])
-    assert sum(b["type"] == "section" for b in blocks) == len(card["picks"])
+    buttons = choose_buttons(blocks)
+    assert len(buttons) == len(card["picks"])
+    for button, pick in zip(buttons, card["picks"]):
+        assert f"{pick['offer']['airline']} {pick['offer']['flight_number']}" in button["value"]
 
 
 def test_a_flight_with_several_stops_says_how_many():
     card = flight_card()
     card["picks"][0]["offer"]["stops"] = 2
-    assert "2 stops" in blocks_for_reply("x", [card])[1]["text"]["text"]
+    assert "2 stops" in sections(blocks_for_reply("x", [card]))[0]["text"]["text"]
 
 
-def test_a_hotel_card_shows_each_pick_then_its_reason():
+def test_a_hotel_card_is_a_header_then_each_pick_after_a_divider_with_a_choose_button_and_its_reason():
     card = hotel_card()
     first = card["picks"][0]["offer"]
     blocks = blocks_for_reply("A hotel.", [card])
-    text = blocks[1]["text"]["text"]
-    for shown in ["Best overall", first["name"], f"Rated {first['rating']}", f"{first['distance_to_center_km']} km",
+    assert blocks[1] == {"type": "header", "text": {"type": "plain_text", "text": "Hotels · Berlin · 07 Dec → 09 Dec"}}
+    assert [b["type"] for b in blocks[2:]] == ["divider", "section", "context"] * len(card["picks"]) + ["context"]
+    text = blocks[3]["text"]["text"]
+    assert text.split("\n")[0] == "*Best overall*"
+    for shown in [first["name"], f"Rated {first['rating']}", f"{first['distance_to_center_km']} km",
                   money(first["nightly_cents"], "EUR"), money(first["total_cents"], "EUR")]:
         assert shown in text
-    assert blocks[2]["elements"][0]["text"] == card["picks"][0]["reason"]
+    assert blocks[4]["elements"][0]["text"] == card["picks"][0]["reason"]
+    assert [b["value"] for b in choose_buttons(blocks)] == [f"I'll take {p['offer']['name']}." for p in card["picks"]]
+
+
+def test_without_choosable_no_pick_has_a_button():
+    blocks = blocks_for_reply("x", [flight_card(), hotel_card()], choosable=False)
+    assert "pick_choose" not in rendered(blocks)
+    assert not any("accessory" in b for b in blocks)
+    assert len(sections(blocks)) == 6  # the picks themselves are all still shown
+
+
+@pytest.mark.parametrize(
+    ("level", "note"),
+    [("soft", "Outside travel policy, needs a business reason. Hotel over the nightly cap."),
+     ("hard", "Not allowed by travel policy. Hotel over the nightly cap.")],
+)
+def test_a_pick_outside_policy_shows_the_policy_message_next_to_its_reason(level, note):
+    card = hotel_card()
+    card["picks"][0]["policy"] = {"level": level, "rule": "hotel_nightly_cap", "message": "Hotel over the nightly cap."}
+    card["picks"][1]["policy"] = {"level": "ok", "rule": None, "message": None}
+    blocks = blocks_for_reply("x", [card])
+    assert blocks[4]["elements"] == [{"type": "plain_text", "text": card["picks"][0]["reason"]}, {"type": "plain_text", "text": note}]
+    assert blocks[7]["elements"] == [{"type": "plain_text", "text": card["picks"][1]["reason"]}]
+
+
+def test_chosen_drops_every_choose_button_and_marks_the_chosen_pick_under_its_reason():
+    blocks = blocks_for_reply("x", [flight_card(), hotel_card()])
+    before = rendered(blocks)
+    value = choose_buttons(blocks)[1]["value"]
+    marked = chosen(blocks, value)
+    assert rendered(blocks) == before  # the input is left as it was
+    assert choose_buttons(marked) == []
+    line = {"type": "context", "elements": [{"type": "mrkdwn", "text": "Chosen: Air France AF 681"}]}
+    assert value == "I'll take Air France AF 681 on Mon 7 Dec."
+    # The second pick is blocks 5 (divider), 6 (section), 7 (reason); the mark comes right after its reason.
+    assert marked[8] == line
+    assert marked[:8] + marked[9:] == [{k: v for k, v in b.items() if k != "accessory"} for b in blocks]
+
+
+def within_slack_limits(blocks: list[dict]) -> None:
+    assert len(blocks) <= 50
+    for block in blocks:
+        if block["type"] == "header":
+            assert len(block["text"]["text"]) <= 150
+        if block["type"] == "section":
+            assert len(block["text"]["text"]) <= 3000
+        if block["type"] == "context":
+            assert all(len(element["text"]) <= 3000 for element in block["elements"])
+        if "accessory" in block:
+            assert len(block["accessory"]["text"]["text"]) <= 75 and len(block["accessory"]["value"]) <= 2000
+
+
+def test_long_names_and_reasons_and_many_cards_stay_within_slacks_limits():
+    card = hotel_card()
+    card["picks"][0]["offer"]["name"] = "Grand & " * 1000
+    card["picks"][0]["offer"]["city"] = "Berlin" * 100
+    card["picks"][0]["reason"] = "Because " * 1000
+    card["picks"][0]["policy"] = {"level": "soft", "rule": "x", "message": "Over the cap. " * 500}
+    blocks = blocks_for_reply("x", [card])
+    within_slack_limits(blocks)
+    within_slack_limits(chosen(blocks, choose_buttons(blocks)[0]["value"]))
+    many = blocks_for_reply("x", [flight_card() for _ in range(10)])
+    within_slack_limits(many)
+    within_slack_limits(chosen(many, choose_buttons(many)[-1]["value"]))
+    assert len(many) > 40  # as many whole cards as fit, not none
 
 
 def test_sample_data_line_appears_only_for_fallback_offers():
@@ -77,6 +161,10 @@ def test_sample_data_line_appears_only_for_fallback_offers():
     assert rendered(blocks_for_reply("x", [flight_card()])).count(note) == 1
     assert rendered(blocks_for_reply("x", [flight_card(), hotel_card()])).count(note) == 2  # one per card
     assert note not in rendered(blocks_for_reply("x", [live(flight_card()), live(hotel_card())]))
+
+
+def test_a_search_that_found_nothing_renders_nothing():
+    assert blocks_for_reply("x", [{"kind": "hotel_picks", "picks": []}]) == [{"type": "markdown", "text": "x"}]
 
 
 def test_an_unknown_card_kind_renders_nothing():
@@ -106,8 +194,10 @@ def test_money(cents, currency, shown):
 def test_names_from_a_provider_cannot_inject_slack_markup():
     card = hotel_card()
     card["picks"][0]["offer"]["name"] = "Bed & Breakfast <!channel>"
-    text = blocks_for_reply("x", [card])[1]["text"]["text"]
-    assert "Bed &amp; Breakfast &lt;!channel&gt;" in text
+    blocks = blocks_for_reply("x", [card])
+    assert "Bed &amp; Breakfast &lt;!channel&gt;" in sections(blocks)[0]["text"]["text"]
+    [mark] = [b for b in chosen(blocks, choose_buttons(blocks)[0]["value"]) if "Chosen" in rendered([b])]
+    assert mark["elements"][0]["text"] == "Chosen: Bed &amp; Breakfast &lt;!channel&gt;"  # the section's text, still escaped
 
 
 # Trip proposals
@@ -146,6 +236,8 @@ def mrkdwn_texts(blocks: list[dict]) -> str:
 def test_a_pending_proposal_shows_its_items_total_status_and_two_buttons():
     card = proposal_card()
     blocks = blocks_for_reply("Here is the trip.", [card])
+    assert blocks[1] == {"type": "header", "text": {"type": "plain_text", "text": "Trip proposal"}}
+    assert [b["type"] for b in blocks[-2:]] == ["divider", "actions"]
     [actions] = actions_blocks(blocks)
     pid = card["proposal_id"]
     assert actions["block_id"] == f"proposal:{pid}"
@@ -199,6 +291,7 @@ def change_and_cancellation_cards() -> tuple[dict, dict, Booking]:
 def test_a_flight_change_shows_the_new_flight_what_it_replaces_and_the_fare_difference():
     card, _, _ = change_and_cancellation_cards()
     blocks = blocks_for_reply("x", [card])
+    assert blocks[1] == {"type": "header", "text": {"type": "plain_text", "text": "Flight change"}}
     [actions] = actions_blocks(blocks)
     assert [e["text"]["text"] for e in actions["elements"]] == ["Confirm change", "Cancel"]
     shown = rendered(blocks)
@@ -213,6 +306,7 @@ def test_a_flight_change_shows_the_new_flight_what_it_replaces_and_the_fare_diff
 def test_a_cancellation_shows_the_trip_and_its_refund_and_once_confirmed_no_buttons():
     _, card, booking = change_and_cancellation_cards()
     blocks = blocks_for_reply("x", [card])
+    assert blocks[1] == {"type": "header", "text": {"type": "plain_text", "text": "Trip cancellation"}}
     [actions] = actions_blocks(blocks)
     assert [e["text"]["text"] for e in actions["elements"]] == ["Confirm cancellation", "Keep trip"]
     shown = rendered(blocks)
@@ -220,10 +314,10 @@ def test_a_cancellation_shows_the_trip_and_its_refund_and_once_confirmed_no_butt
     assert SIMULATED_BY_KIND["trip_cancellation"] in shown
     booking.confirm(KEY, card["proposal_id"])
     confirmed = blocks_for_reply("x", [booking.card(KEY, card["proposal_id"])])
-    assert actions_blocks(confirmed) == []
+    assert actions_blocks(confirmed) == [] and "divider" not in rendered(confirmed)
     assert f"Trip cancelled. Confirmation {card['confirmation_code']}." in rendered(confirmed)
     trips = blocks_for_reply("x", [card_for("get_my_trips", booking.trips(KEY))])
-    assert "Cancelled" in trips[1]["text"]["text"]
+    assert "Cancelled" in trips[2]["text"]["text"]
 
 
 def test_proposal_values_cannot_inject_slack_markup():
@@ -252,8 +346,8 @@ def booked() -> tuple[Booking, list[str]]:
 def test_a_trips_card_is_one_line_per_trip_newest_first():
     booking, (older, newer) = booked()
     card = card_for("get_my_trips", booking.trips(KEY))
-    blocks = blocks_for_reply("Your trips.", [card])[1:]
-    [section] = blocks
+    header, section = blocks_for_reply("Your trips.", [card])[1:]
+    assert header == {"type": "header", "text": {"type": "plain_text", "text": "Your trips"}}
     lines = section["text"]["text"].split("\n")
     assert len(lines) == 2
     assert newer in lines[0] and "TLV → BER" in lines[0] and "Budget House Berlin" in lines[0] and "Booked" in lines[0]
@@ -264,7 +358,8 @@ def test_a_trips_card_is_one_line_per_trip_newest_first():
 def test_an_expenses_card_is_one_line_per_expense_and_a_total():
     booking, _ = booked()
     card = card_for("get_my_expenses", booking.expenses(KEY))
-    [section] = blocks_for_reply("Your expenses.", [card])[1:]
+    header, section = blocks_for_reply("Your expenses.", [card])[1:]
+    assert header == {"type": "header", "text": {"type": "plain_text", "text": "Your expenses"}}
     *lines, total = section["text"]["text"].split("\n")
     assert len(lines) == 3
     for line, expense in zip(lines, card["expenses"]):
@@ -277,7 +372,7 @@ def test_expenses_in_several_currencies_say_there_is_no_single_total():
         {"id": 1, "trip_id": 1, "description": "Hotel A", "amount_cents": 100, "currency": "EUR", "created_at": "x"},
         {"id": 2, "trip_id": 2, "description": "Hotel B", "amount_cents": 200, "currency": "USD", "created_at": "x"},
     ]}
-    text = blocks_for_reply("x", [card])[1]["text"]["text"]
+    text = blocks_for_reply("x", [card])[2]["text"]["text"]
     assert "€1" in text and "2 USD" in text
     assert text.endswith("No single total: these are in more than one currency.")
 

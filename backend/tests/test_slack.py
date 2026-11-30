@@ -10,7 +10,7 @@ from app.assistant.agent import build_agent
 from app.assistant.cards import refresh
 from app.assistant.runner import APOLOGY, Runner
 from app.channels.slack import NEW_CONVERSATION_DONE, TOO_LONG, WORKING, SlackChannel
-from app.channels.slack_blocks import blocks_for_reply
+from app.channels.slack_blocks import blocks_for_reply, chosen
 from app.channels.web import MAX_TEXT_CHARS
 from app.domain.policy import check_hotel
 from app.services.booking import CANCELLED, NOT_FOUND, Booking
@@ -253,7 +253,8 @@ def redrawn(tmp_path) -> dict:
     """The chat_update a click should make: the stored reply, its cards as they are now."""
     booking = Booking(Bookings(connect(tmp_path / "slack.db")), now=lambda: NOW)
     [message] = [m for m in Conversations(connect(tmp_path / "slack.db")).history(KEY) if m.cards]
-    return {"channel": "D1", "ts": "ts-1", "text": REPLY, "blocks": blocks_for_reply(REPLY, refresh(message.cards, booking, KEY))}
+    return {"channel": "D1", "ts": "ts-1", "text": REPLY,
+            "blocks": blocks_for_reply(REPLY, refresh(message.cards, booking, KEY), choosable=False)}
 
 
 async def test_a_confirm_click_books_once_redraws_the_card_without_buttons_and_says_the_outcome(tmp_path):
@@ -268,6 +269,19 @@ async def test_a_confirm_click_books_once_redraws_the_card_without_buttons_and_s
     blocks = client.calls[0][1]["blocks"]
     assert not any(b["type"] == "actions" for b in blocks)
     assert f"Booked. Confirmation {trip['confirmation_code']}." in str(blocks)
+
+
+async def test_the_live_reply_has_choose_buttons_and_the_redraw_after_confirm_has_none(tmp_path):
+    channel = proposing_channel(tmp_path)
+    live = RecordingClient()
+    await channel.handle_message(dm("book the best hotel in Berlin"), "T1", live)
+    assert "pick_choose" in str(updates(live)[-1]["blocks"])  # the hotel picks the proposal came from
+    [actions] = [b for b in updates(live)[-1]["blocks"] if b["type"] == "actions"]
+    client = RecordingClient()
+    await channel.handle_decision("confirm", actions["elements"][0]["value"], "T1", "U1", "D1", "ts-1", client)
+    [(_, redraw)] = [call for call in client.calls if call[0] == "chat_update"]
+    assert "Market Suites Berlin" in str(redraw["blocks"])  # the picks are still shown
+    assert "pick_choose" not in str(redraw["blocks"])
 
 
 async def test_a_second_confirm_click_books_nothing_and_posts_nothing(tmp_path):
@@ -328,4 +342,57 @@ async def test_a_slack_failure_on_a_click_does_not_raise_and_the_booking_stands(
     proposal_id, ts = await propose(channel)
     await channel.handle_decision("confirm", proposal_id, "T1", "U1", "D1", ts, UpdateFailsClient())
     assert len(store(tmp_path).trips(KEY)) == 1
+    assert any(record.exc_info for record in caplog.records)
+
+
+# Choose buttons on picks
+
+CHOSEN_REPLY = "Good choice. Shall I book it?"
+
+
+async def picks_message(tmp_path) -> tuple[SlackChannel, object, dict]:
+    """A real turn that shows flight picks. Returns the channel, its script and the message as Slack sends it back in a click."""
+    script = scripted(ToolCallPart("search_flights", FLIGHT_ARGS), "Three picks.", CHOSEN_REPLY)
+    channel = make_channel(tmp_path, script.model)
+    client = RecordingClient()
+    await channel.handle_message(dm("flights to Berlin on Dec 7"), "T1", client)
+    final = updates(client)[-1]
+    return channel, script, {"type": "message", "ts": final["ts"], "text": final["text"], "blocks": final["blocks"]}
+
+
+def choose_values(blocks: list[dict]) -> list[str]:
+    return [b["accessory"]["value"] for b in blocks if b.get("accessory", {}).get("action_id") == "pick_choose"]
+
+
+async def test_a_choose_click_marks_the_pick_then_answers_its_sentence_as_the_clicking_users_message(tmp_path):
+    channel, script, message = await picks_message(tmp_path)
+    value = choose_values(message["blocks"])[1]
+    assert value == "I'll take Air France AF 681 on Mon 7 Dec."
+    client = RecordingClient()
+    await channel.handle_choice(value, "T1", "U1", "D1", message, client)
+    marked, placeholder, *_, final = client.calls
+    assert marked == ("chat_update", {"channel": "D1", "ts": "ts-1", "text": "Three picks.", "blocks": chosen(message["blocks"], value)})
+    assert choose_values(marked[1]["blocks"]) == [] and "Chosen: Air France AF 681" in str(marked[1]["blocks"])
+    # Then exactly as a typed message: a placeholder, replaced by the reply and its cards.
+    assert placeholder == ("chat_postMessage", {"channel": "D1", "text": WORKING})
+    assert final == ("chat_update", {"channel": "D1", "ts": "ts-2", "text": CHOSEN_REPLY, "blocks": blocks_for_reply(CHOSEN_REPLY, [])})
+    assert script.user_texts_seen[-1][-1] == value
+    assert saved(tmp_path, KEY)[-2:] == [("user", value, "ok"), ("assistant", CHOSEN_REPLY, "ok")]
+    assert all(kwargs.get("text") for _, kwargs in client.calls)  # every call keeps its text, what notifications show
+
+
+async def test_a_choose_click_is_answered_in_the_clicking_users_conversation(tmp_path):
+    channel, _, message = await picks_message(tmp_path)
+    before = saved(tmp_path, KEY)
+    await channel.handle_choice(choose_values(message["blocks"])[0], "T1", "U2", "D1", message, RecordingClient())
+    assert saved(tmp_path, KEY) == before
+    assert [role for role, _, _ in saved(tmp_path, "slack:T1:U2")] == ["user", "assistant"]
+
+
+async def test_a_choose_click_is_still_answered_when_slack_refuses_to_update_the_clicked_message(tmp_path, caplog):
+    channel, _, message = await picks_message(tmp_path)
+    client = BlocksRejectedClient()
+    await channel.handle_choice(choose_values(message["blocks"])[0], "T1", "U1", "D1", message, client)
+    assert updates(client)[-1] == {"channel": "D1", "ts": "ts-1", "text": CHOSEN_REPLY}
+    assert saved(tmp_path, KEY)[-1] == ("assistant", CHOSEN_REPLY, "ok")
     assert any(record.exc_info for record in caplog.records)

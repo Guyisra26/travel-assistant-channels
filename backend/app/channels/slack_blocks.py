@@ -8,6 +8,10 @@ A card's numbers come from the card, which is the tool's own result, never the
 model's prose. Values from an offer are escaped, so a hotel called "<!here>"
 cannot ping anyone.
 
+Each pick of a live reply carries a Choose button. Its value is the sentence a
+click sends as the user's message, the one the web's button sends; once the
+conversation has moved on, a redraw shows the picks without buttons.
+
 A pending proposal (a new trip, a flight change or a trip's cancellation)
 carries Confirm and Cancel buttons. A click comes back to /slack/events with
 the button's action id and its value, the proposal id; the channel then
@@ -33,22 +37,43 @@ LABELS = {
 }
 # shortcut: only the currency the offers use today has a symbol; add a line per currency when a provider sells in more.
 SYMBOLS = {"EUR": "€"}
-# The action ids a Confirm or Cancel click sends back.
-CONFIRM_ACTION, CANCEL_ACTION = "proposal_confirm", "proposal_cancel"
+# The action ids a Confirm, Cancel or Choose click sends back.
+CONFIRM_ACTION, CANCEL_ACTION, PICK_ACTION = "proposal_confirm", "proposal_cancel", "pick_choose"
+# Slack's limits: 50 blocks a message (one kept free for the "Chosen" line a click adds), 150 characters
+# in a header, 3000 in a text, 2000 in a button's value. Past one, Slack refuses the whole message.
+MAX_BLOCKS, HEADER_LIMIT, TEXT_LIMIT, VALUE_LIMIT = 49, 150, 3000, 2000
 TRIP_STATUS = {"booked": "Booked", "sent_for_review": "Sent for manager review", "cancelled": "Cancelled"}
 # Per kind of proposal: what a confirmed one did, and the label of its Confirm button.
 DONE = {"trip": "Booked", "flight_change": "Flight changed", "trip_cancellation": "Trip cancelled"}
 CONFIRM_LABEL = {"trip": "Confirm", "flight_change": "Confirm change", "trip_cancellation": "Confirm cancellation"}
+TITLE = {"trip": "Trip proposal", "flight_change": "Flight change", "trip_cancellation": "Trip cancellation"}
+# The words the web shows before a pick's policy message.
+POLICY_NOTE = {"soft": "Outside travel policy, needs a business reason.", "hard": "Not allowed by travel policy."}
 
 
-def blocks_for_reply(text: str, cards: list[dict]) -> list[dict]:
-    """The blocks of one reply: its text first, then each card's blocks in order."""
+def blocks_for_reply(text: str, cards: list[dict], choosable: bool = True) -> list[dict]:
+    """The blocks of one reply: its text first, then each card's blocks in order. Only when `choosable` do picks have a Choose button."""
     if len(text) > MARKDOWN_LIMIT:
         text = text[: MARKDOWN_LIMIT - len(CUT_NOTE)] + CUT_NOTE
     blocks = [{"type": "markdown", "text": text}]
     for card in cards:
-        blocks += _card_blocks(card)
+        more = _card_blocks(card, choosable)
+        if len(blocks) + len(more) <= MAX_BLOCKS:  # a card that does not fit is left out whole, so Slack still takes the rest
+            blocks += more
     return blocks
+
+
+def chosen(blocks: list[dict], value: str) -> list[dict]:
+    """A message's blocks after a click on the Choose button with `value`: no Choose button left, and "Chosen: …" under that pick."""
+    at = next(i for i, block in enumerate(blocks) if _choose(block) and block["accessory"]["value"] == value)
+    line = blocks[at]["text"]["text"].split("\n")[1]  # the offer's first line, under the label; already escaped
+    mark = {"type": "context", "elements": [{"type": "mrkdwn", "text": f"Chosen: {line}"[:TEXT_LIMIT]}]}
+    unbuttoned = [{k: v for k, v in block.items() if k != "accessory"} if _choose(block) else block for block in blocks]
+    return [*unbuttoned[: at + 2], mark, *unbuttoned[at + 2 :]]  # after the pick's section and its reason
+
+
+def _choose(block: dict) -> bool:
+    return block.get("accessory", {}).get("action_id") == PICK_ACTION
 
 
 def money(cents: int, currency: str) -> str:
@@ -60,21 +85,28 @@ def money(cents: int, currency: str) -> str:
     return f"{symbol}{amount}" if symbol else f"{amount} {currency}"
 
 
-def _card_blocks(card: dict) -> list[dict]:
+def _card_blocks(card: dict, choosable: bool) -> list[dict]:
     kind = card.get("kind")
-    if kind in _DESCRIBE:
-        return _picks(card, _DESCRIBE[kind])
+    if kind in _PICKS:
+        return _picks(card, choosable)
     render = _RENDER.get(kind)
     return render(card) if render else []  # a card kind this channel does not know yet is left out rather than breaking the reply
 
 
-def _picks(card: dict, describe: Callable[[dict], str]) -> list[dict]:
-    """One section per pick, its reason under it, and a sample-data note when any offer is not live."""
-    blocks = []
+def _picks(card: dict, choosable: bool) -> list[dict]:
+    """A title, then per pick a divider, the offer (with its Choose button) and its reason; a sample-data note when any offer is not live."""
+    if not card["picks"]:  # a search that found nothing
+        return []
+    describe, title, choice = _PICKS[card["kind"]]
+    blocks = [_header(title(card["picks"][0]["offer"]))]
     for pick in card["picks"]:
-        headline = f"*{LABELS[pick['label']]}* · {describe(pick['offer'])}"
-        blocks.append(_section(headline))
-        blocks.append(_context(pick["reason"]))
+        section = _section(f"*{LABELS[pick['label']]}*\n{describe(pick['offer'])}")
+        if choosable:
+            section["accessory"] = {"type": "button", "action_id": PICK_ACTION, "text": {"type": "plain_text", "text": "Choose"},
+                                    "value": choice(pick["offer"])[:VALUE_LIMIT]}
+        policy = pick.get("policy")  # absent from cards saved before picks carried their policy
+        notes = [f"{POLICY_NOTE[policy['level']]} {policy['message']}"] if policy and policy["level"] != "ok" else []
+        blocks += [{"type": "divider"}, section, _context(pick["reason"], *notes)]
     if any(pick["offer"]["source"] == "fallback" for pick in card["picks"]):
         blocks.append(_context(SAMPLE_DATA_NOTE))
     return blocks
@@ -99,8 +131,30 @@ def _hotel(offer: dict) -> str:
     )
 
 
-# How each card kind of picks describes one offer. A new kind of picks is one function and one line here.
-_DESCRIBE: dict[str, Callable[[dict], str]] = {"flight_picks": _flight, "hotel_picks": _hotel}
+def _flight_title(offer: dict) -> str:
+    return f"Flights · {offer['origin']} → {offer['destination']} · {datetime.fromisoformat(offer['depart_at']):%a %d %b}"
+
+
+def _hotel_title(offer: dict) -> str:
+    check_in, check_out = datetime.fromisoformat(offer["check_in"]), datetime.fromisoformat(offer["check_out"])
+    return f"Hotels · {offer['city']} · {check_in:%d %b} → {check_out:%d %b}"
+
+
+def _flight_choice(offer: dict) -> str:
+    day = datetime.fromisoformat(offer["depart_at"])
+    return f"I'll take {offer['airline']} {offer['flight_number']} on {day:%a} {day.day} {day:%b}."
+
+
+def _hotel_choice(offer: dict) -> str:
+    return f"I'll take {offer['name']}."
+
+
+# Per kind of picks: how one offer reads, the card's title from its first offer, and the sentence its Choose
+# button sends as the user's message (the web's sends the same). A new kind of picks is three functions and one line here.
+_PICKS: dict[str, tuple[Callable[[dict], str], Callable[[dict], str], Callable[[dict], str]]] = {
+    "flight_picks": (_flight, _flight_title, _flight_choice),
+    "hotel_picks": (_hotel, _hotel_title, _hotel_choice),
+}
 _PROPOSAL_ITEMS = (("Flight", "outbound", _flight), ("Return flight", "return_flight", _flight), ("Hotel", "hotel", _hotel))
 
 
@@ -121,14 +175,14 @@ def _proposal(card: dict) -> list[dict]:
         items = [f"*Cancel trip {code}*", *items, f"Refund *{money(-card['difference_cents'], currency)}*"]
     else:
         items.append(f"Total *{money(card['total_cents'], currency)}*")
-    blocks = [_section("\n\n".join(items))]
+    blocks = [_header(TITLE[kind]), _section("\n\n".join(items))]
     blocks += [_context(violation["message"]) for violation in card["policy"]["violations"]]
     if card["business_reason"]:
         blocks.append(_context(f"Business reason: {card['business_reason']}"))
     blocks.append({"type": "section", "text": {"type": "plain_text", "text": _status(card)}})
     blocks.append(_context(SIMULATED_BY_KIND[kind]))
     if card["status"] == "pending":
-        blocks.append(_buttons(card))
+        blocks += [{"type": "divider"}, _buttons(card)]
     return blocks
 
 
@@ -161,7 +215,7 @@ def _buttons(card: dict) -> dict:
     }
 
 
-# shortcut: one section holds at most 3000 characters (about 30 trips or 40 expenses); page the list when users have more.
+# shortcut: one section holds at most 3000 characters (about 30 trips or 40 expenses) and is cut past that; page the list when users have more.
 def _trips(card: dict) -> list[dict]:
     """One line per trip: confirmation code, what it books, total and status."""
     lines = []
@@ -173,7 +227,7 @@ def _trips(card: dict) -> list[dict]:
         hotel = [_escape(trip["hotel"]["name"])] if trip["hotel"] else []
         money_and_status = [money(trip["total_cents"], trip["currency"]), TRIP_STATUS[trip["status"]]]
         lines.append(" · ".join([f"*{trip['confirmation_code']}*", *flights, *hotel, *money_and_status]))
-    return [_section("\n".join(lines))]
+    return [_header("Your trips"), _section("\n".join(lines))]
 
 
 def _expenses(card: dict) -> list[dict]:
@@ -183,20 +237,25 @@ def _expenses(card: dict) -> list[dict]:
         lines.append(f"*Total {money(card['total_cents'], card['currency'])}*")
     else:
         lines.append("No single total: these are in more than one currency.")
-    return [_section("\n".join(lines))]
+    return [_header("Your expenses"), _section("\n".join(lines))]
 
 
 _RENDER: dict[str, Callable[[dict], list[dict]]] = {"trip_proposal": _proposal, "trips": _trips, "expenses": _expenses}
 
 
+def _header(text: str) -> dict:
+    """A card's title in large bold. Plain text, so nothing in it is read as markup."""
+    return {"type": "header", "text": {"type": "plain_text", "text": text[:HEADER_LIMIT]}}
+
+
 def _section(text: str) -> dict:
     """A section of Slack mrkdwn. Anything in `text` from outside must already be escaped."""
-    return {"type": "section", "text": {"type": "mrkdwn", "text": text}}
+    return {"type": "section", "text": {"type": "mrkdwn", "text": text[:TEXT_LIMIT]}}
 
 
-def _context(text: str) -> dict:
-    """A line of small grey text. Plain text, so nothing in it is read as markup."""
-    return {"type": "context", "elements": [{"type": "plain_text", "text": text}]}
+def _context(*texts: str) -> dict:
+    """A line of small grey text, one element per text. Plain text, so nothing in it is read as markup."""
+    return {"type": "context", "elements": [{"type": "plain_text", "text": text[:TEXT_LIMIT]} for text in texts]}
 
 
 def _when(iso: str) -> str:

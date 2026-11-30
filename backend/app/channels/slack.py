@@ -17,6 +17,10 @@ turn may take as long as it needs; the user sees "Working on it…" meanwhile.
 A click on a proposal's Confirm or Cancel button arrives at the same URL, signed
 the same way. The listener acknowledges it first, then books or cancels by code
 alone (no model), for the user Slack says clicked, and redraws the message.
+
+A click on a pick's Choose button is acknowledged the same way. The pick is
+marked chosen and the message loses its Choose buttons; then the button's
+sentence is answered exactly as if the user who clicked had typed it.
 """
 
 import asyncio
@@ -30,7 +34,7 @@ from slack_bolt.async_app import AsyncApp
 from app.assistant.cards import refresh
 from app.assistant.decisions import decide
 from app.assistant.runner import CardReady, Runner, ToolCalled
-from app.channels.slack_blocks import CANCEL_ACTION, CONFIRM_ACTION, blocks_for_reply
+from app.channels.slack_blocks import CANCEL_ACTION, CONFIRM_ACTION, PICK_ACTION, blocks_for_reply, chosen
 from app.channels.web import MAX_TEXT_CHARS
 from app.config import Settings
 from app.services.booking import Booking
@@ -75,10 +79,23 @@ class SlackChannel:
         if message_id in self._seen:
             return
         self._seen.append(message_id)  # before any await, so a retry arriving meanwhile is already seen
+        await self._answer(f"slack:{team_id}:{event['user']}", event["channel"], text, client)
 
-        key = f"slack:{team_id}:{event['user']}"
-        channel = event["channel"]
+    async def handle_choice(self, text: str, team_id: str, user_id: str, channel: str, message: dict, client) -> None:
+        """A Choose click on a pick in `message` (as the click's payload carries it). `text` is the button's sentence.
 
+        The user is the one Slack says clicked. The message loses its Choose
+        buttons and marks the pick chosen; then `text` is answered as a typed message.
+        """
+        key = f"slack:{team_id}:{user_id}"
+        try:
+            await client.chat_update(channel=channel, ts=message["ts"], text=message["text"], blocks=chosen(message["blocks"], text))
+        except Exception:  # noqa: BLE001 - the old message keeps its buttons; the choice is still answered
+            log.exception("slack_choice_mark_failed conversation=%s", key)
+        await self._answer(key, channel, text, client)
+
+    async def _answer(self, key: str, channel: str, text: str, client) -> None:
+        """Answer `text` from the user of `key` in the DM `channel`: a new conversation, a refusal, or a turn shown as it runs."""
         if text.lower() in NEW_CONVERSATION_COMMANDS:
             self._runner.start_new_conversation(key)
             await client.chat_postMessage(channel=channel, text=NEW_CONVERSATION_DONE)
@@ -132,7 +149,9 @@ class SlackChannel:
                 return
             # Redrawn from the stored reply, so the card shows the proposal as it is now (and a decided one has no buttons).
             cards = refresh(shown.cards, self._booking, key)
-            await client.chat_update(channel=channel, ts=message_ts, text=shown.text, blocks=blocks_for_reply(shown.text, cards))
+            await client.chat_update(
+                channel=channel, ts=message_ts, text=shown.text, blocks=blocks_for_reply(shown.text, cards, choosable=False)
+            )
             if decision.message:  # the first success only; a repeated click posts nothing
                 await client.chat_postMessage(channel=channel, text=decision.message.text)
         except Exception:  # noqa: BLE001 - Slack refused a call; the decision itself is already saved
@@ -165,6 +184,13 @@ def mount_slack(app: FastAPI, runner: Runner, conversations: Conversations, book
 
     bolt.action(CONFIRM_ACTION)(on_click)
     bolt.action(CANCEL_ACTION)(on_click)
+
+    @bolt.action(PICK_ACTION)
+    async def on_choose(ack, body: dict, action: dict, client) -> None:
+        await ack()  # within 3 seconds, as on_click; the turn runs after
+        await channel.handle_choice(
+            action["value"], body["team"]["id"], body["user"]["id"], body["container"]["channel_id"], body["message"], client
+        )
 
     handler = AsyncSlackRequestHandler(bolt)
 
