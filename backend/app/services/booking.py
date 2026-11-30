@@ -129,6 +129,29 @@ def _bookable_until(plan: TripPlan) -> datetime:
     return min(departures) if departures else datetime.combine(plan.hotel.check_in + timedelta(days=1), time(), UTC)
 
 
+def _check_order(plan: TripPlan, advice: str | None = None) -> None:
+    """Raise BookingError unless the return departs after the outbound lands and the hotel stay is within the flights' days.
+
+    Each message ends with what to search for instead; `advice`, when given, is that ending for every rule.
+    """
+    out, back, hotel = plan.outbound, plan.return_flight, plan.hotel
+    if out and back and _utc(back.depart_at) <= _utc(out.arrive_at):
+        raise BookingError(
+            f"The return flight departs {back.depart_at:%Y-%m-%d %H:%M}, before the outbound lands ({out.arrive_at:%Y-%m-%d %H:%M}). "
+            + (advice or "Ask the user for the return date, then search again.")
+        )
+    if hotel and out and hotel.check_in < out.depart_at.date():
+        raise BookingError(
+            f"The hotel's check-in {hotel.check_in} is before the outbound flight ({out.depart_at:%Y-%m-%d}). "
+            + (advice or "Search hotels for the dates of the flights and use an id from the results.")
+        )
+    if hotel and back and hotel.check_out > back.depart_at.date():
+        raise BookingError(
+            f"The hotel's check-out {hotel.check_out} is after the return flight ({back.depart_at:%Y-%m-%d}). "
+            + (advice or "Search hotels for the dates of the flights and use an id from the results.")
+        )
+
+
 def _offer_ids(plan: TripPlan) -> tuple[str | None, ...]:
     """What makes two plans the same trip: the same outbound, return and hotel offers."""
     return tuple(o.id if o else None for o in (plan.outbound, plan.return_flight, plan.hotel))
@@ -228,7 +251,7 @@ class Booking:
         new_flight_offer_id: str,
         business_reason: str | None = None,
     ) -> ProposeOutcome:
-        """Check the new flight fits the trip's leg and the policy, and save a pending change. Changes nothing."""
+        """Check the new flight fits the trip's leg, the rest of the trip and the policy, and save a pending change. Changes nothing."""
         trip = self._active_trip(user_id, trip_id)
         old = getattr(trip.plan, _LEG_FIELD[leg])
         if old is None:
@@ -249,8 +272,13 @@ class Booking:
             )
         if new.currency != trip.currency:
             raise BookingError(f"The new flight is in {new.currency}, but trip {trip_id} is in {trip.currency}. Search again and pick a flight in {trip.currency}.")
+        plan = trip.plan.model_copy(update={_LEG_FIELD[leg]: new})
+        # Not _check_trip: its "already departed" and "check-in in the past" rules would block changing the return mid-trip.
+        # The rest of the trip stays as booked, so a new flight that breaks the order is too late (outbound) or too early (return).
+        when = "an earlier" if leg == "outbound" else "a later"
+        _check_order(plan, f"Search {new.origin}-{new.destination} flights for {when} time that fits the rest of trip {trip_id}, and use an id from the results.")
         return self._propose(
-            user_id, "flight_change", trip.plan.model_copy(update={_LEG_FIELD[leg]: new}),
+            user_id, "flight_change", plan,
             trip.total_cents - old.price_cents + new.price_cents, trip.currency, [check_flight(new)], business_reason,
             until=min(_utc(old.depart_at), _utc(new.depart_at)), trip_id=trip.id, change=FlightChange(leg=leg, previous=old),
         )
@@ -477,17 +505,13 @@ class Booking:
                     f"The return flight is {back.origin}-{back.destination}, but the outbound is {out.origin}-{out.destination}. "
                     f"Search flights {out.destination}-{out.origin} on the return date and use an id from the results."
                 )
-            if _utc(back.depart_at) <= _utc(out.arrive_at):
-                raise BookingError(
-                    f"The return flight departs {back.depart_at:%Y-%m-%d %H:%M}, before the outbound lands ({out.arrive_at:%Y-%m-%d %H:%M}). "
-                    "Ask the user for the return date, then search again."
-                )
         for f in (out, back):
             if f and _utc(f.depart_at) <= now:
                 raise BookingError(
                     f"The flight {f.origin}-{f.destination} of {f.depart_at:%Y-%m-%d %H:%M} already departed. "
                     "Search flights for a later day and use an id from the results."
                 )
+        _check_order(plan)
         if hotel is None:
             return
         nights = (hotel.check_out - hotel.check_in).days
@@ -505,16 +529,6 @@ class Booking:
                 raise BookingError(
                     f"The hotel is in {hotel.city}, but the flight lands in {city}. Search hotels in {city} and use an id from the results."
                 )
-            if hotel.check_in < out.depart_at.date():
-                raise BookingError(
-                    f"The hotel's check-in {hotel.check_in} is before the outbound flight ({out.depart_at:%Y-%m-%d}). "
-                    "Search hotels for the dates of the flights and use an id from the results."
-                )
-        if back and hotel.check_out > back.depart_at.date():
-            raise BookingError(
-                f"The hotel's check-out {hotel.check_out} is after the return flight ({back.depart_at:%Y-%m-%d}). "
-                "Search hotels for the dates of the flights and use an id from the results."
-            )
 
     def _seen(
         self, user_id: str, offer_id: str | None, offer_type: type[FlightOffer] | type[HotelOffer]

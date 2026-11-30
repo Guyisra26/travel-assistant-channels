@@ -65,9 +65,12 @@ LATE_HOTEL = HOTEL.model_copy(update={"id": "HT-LATE", "check_out": date(2026, 1
 BACKWARDS_HOTEL = HOTEL.model_copy(update={"id": "HT-BACKWARDS", "check_out": date(2026, 12, 7)})
 MONTH_HOTEL = HOTEL.model_copy(update={"id": "HT-30", "check_out": date(2027, 1, 6)})  # 30 nights
 LONG_HOTEL = HOTEL.model_copy(update={"id": "HT-31", "check_out": date(2027, 1, 7)})  # 31 nights
+# New flights that do not fit the round trip of OUT, BACK and HOTEL.
+LATE_OUT = OUT.model_copy(update={"id": "FL-OUT-LATE", "depart_at": datetime(2026, 12, 10, 8), "arrive_at": datetime(2026, 12, 10, 12)})
+EARLY_BACK = BACK.model_copy(update={"id": "FL-BACK-EARLY", "depart_at": datetime(2026, 12, 8, 18), "arrive_at": datetime(2026, 12, 8, 22)})
 ALL = [
     OUT, BACK, HOTEL, PRICEY, BUSINESS, PRICEY_HOTEL, USD_HOTEL, CHEAPER_OUT, ROME, USD_OUT, GONE,
-    LANDING_BACK, ROME_HOTEL, EARLY_HOTEL, LATE_HOTEL, BACKWARDS_HOTEL, MONTH_HOTEL, LONG_HOTEL,
+    LANDING_BACK, ROME_HOTEL, EARLY_HOTEL, LATE_HOTEL, BACKWARDS_HOTEL, MONTH_HOTEL, LONG_HOTEL, LATE_OUT, EARLY_BACK,
 ]
 
 
@@ -616,15 +619,27 @@ def test_a_business_class_new_flight_is_blocked_and_saves_nothing(booking, store
         ("outbound", USD_OUT.id, "in EUR"),
         ("outbound", OUT.id, "already the outbound flight of trip"),
         ("outbound", GONE.id, "The new flight already departed"),
+        ("outbound", LATE_OUT.id, r"before the outbound lands .* Search TLV-BER flights for an earlier time"),
+        ("return", EARLY_BACK.id, r"check-out 2026-12-09 is after the return flight .* Search BER-TLV flights for a later time"),
     ],
     ids=["unknown offer", "hotel as flight", "other destination", "wrong direction", "other currency", "same flight",
-         "new flight departed"],
+         "new flight departed", "new outbound after the return", "new return before the check-out"],
 )
 def test_a_new_flight_that_does_not_fit_the_leg_is_an_error(booking, store, leg, offer_id, error):
     trip = book_round_trip(booking)
     with pytest.raises(BookingError, match=error):
         booking.propose_flight_change(ALICE, trip.id, leg, offer_id)
     assert store.pending_proposals(ALICE) == []
+
+
+def test_the_return_can_still_be_changed_after_the_outbound_departed(booking, clock):
+    trip = book_round_trip(booking)
+    later_back = BACK.model_copy(update={"id": "FL-BACK-LATE", "depart_at": datetime(2026, 12, 9, 21), "arrive_at": datetime(2026, 12, 10, 1)})
+    booking.remember_offers(ALICE, [later_back])
+    clock.at = datetime(2026, 12, 8, tzinfo=UTC)  # OUT flew yesterday; the hotel's check-in day is past
+    outcome = booking.propose_flight_change(ALICE, trip.id, "return", later_back.id)
+    assert outcome.status == "proposed"
+    assert outcome.proposal.plan == trip.plan.model_copy(update={"return_flight": later_back})
 
 
 def test_a_leg_the_trip_does_not_have_is_an_error(booking):
