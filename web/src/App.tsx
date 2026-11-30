@@ -118,7 +118,7 @@ export default function App() {
   const empty = state.historyStatus === 'ready' && state.messages.length === 0 && !busy;
 
   return (
-    <div className="mx-auto flex h-dvh max-w-[45rem] flex-col">
+    <div className="mx-auto flex h-dvh max-w-[60rem] flex-col">
       <header className="flex items-center justify-between gap-4 border-b border-rule px-4 py-3">
         <h1 className="text-lg font-medium">Travel assistant</h1>
         <button
