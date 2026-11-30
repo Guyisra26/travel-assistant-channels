@@ -1,0 +1,67 @@
+import { describe, expect, it } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { CardView } from './cards';
+import type { Card } from './types';
+
+const render = (card: unknown) =>
+  renderToStaticMarkup(<CardView card={card as Card} onChoose={() => {}} onDecide={async () => null} disabled={false} />);
+
+const expense = (id: number, currency: string) => ({ id, trip_id: 1, description: `Item ${id}`, amount_cents: 10000, currency, created_at: '2026-11-29T18:00:00+00:00' });
+
+const flight = (id: string, number: string, price_cents: number) => ({
+  id, origin: 'TLV', destination: 'BER', depart_at: '2026-12-08T07:10:00', arrive_at: '2026-12-08T10:35:00',
+  airline: 'EL AL', flight_number: number, stops: 0, cabin: 'economy', price_cents, currency: 'EUR', source: 'live',
+});
+const proposal = (extra: object) => ({
+  kind: 'trip_proposal', proposal_id: 'p1', status: 'pending', outbound: flight('f1', 'LY2371', 30000), return_flight: null, hotel: null,
+  total_cents: 61100, currency: 'EUR', policy: { level: 'ok', violations: [] }, business_reason: null,
+  expires_at: '2099-01-01T00:00:00Z', confirmation_code: null, simulated: true, ...extra,
+});
+
+describe('CardView', () => {
+  it('reads a stored proposal with no proposal_kind as a booking', () => {
+    const html = render(proposal({}));
+    expect(html).toContain('Trip proposal');
+    expect(html).toContain('Confirm booking');
+  });
+
+  it('shows the replaced flight and the signed fare difference for a change', () => {
+    const html = render(proposal({ proposal_kind: 'flight_change', trip_id: 3, changed_leg: 'outbound', difference_cents: 4000, previous_flight: flight('f0', 'LY2373', 26000) }));
+    expect(html).toContain('Flight change, trip 3');
+    expect(html).toContain('LY2373');
+    expect(html).toContain('+€40');
+    expect(html).toContain('Confirm change');
+  });
+
+  it('shows the refund for a cancellation', () => {
+    const html = render(proposal({ proposal_kind: 'trip_cancellation', trip_id: 3, difference_cents: -61100 }));
+    expect(html).toContain('Refund');
+    expect(html).toContain('€611');
+    expect(html).toContain('Keep trip');
+    expect(html).toContain('Confirm cancellation');
+  });
+
+  it('shows an expired pending proposal as expired, with no buttons', () => {
+    const html = render(proposal({ expires_at: '2020-01-01T00:00:00Z' }));
+    expect(html).toContain('Expired');
+    expect(html).not.toContain('Confirm booking');
+  });
+
+  it('marks a cancelled trip in the trips card', () => {
+    const trip = { id: 3, status: 'cancelled', confirmation_code: 'RM18ZQ', total_cents: 61100, currency: 'EUR', created_at: '2026-11-29T18:00:00+00:00', outbound: null, return_flight: null, hotel: null };
+    expect(render({ kind: 'trips', trips: [trip] })).toContain('Cancelled');
+  });
+
+  it('shows nothing for a card kind it does not know', () => {
+    expect(render({ kind: 'flight_change', anything: 1 })).toBe('');
+  });
+
+  it('shows the total of expenses in one currency', () => {
+    expect(render({ kind: 'expenses', expenses: [expense(1, 'EUR'), expense(2, 'EUR')], total_cents: 20000, currency: 'EUR' })).toContain('€200');
+  });
+
+  it('shows no total when the expenses mix currencies', () => {
+    const html = render({ kind: 'expenses', expenses: [expense(1, 'EUR'), expense(2, 'USD')], total_cents: 0, currency: null });
+    expect(html).not.toContain('Total');
+  });
+});

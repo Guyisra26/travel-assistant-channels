@@ -1,0 +1,53 @@
+@import '@fontsource-variable/instrument-sans';
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html { @apply bg-paper font-sans text-sm text-ink antialiased; }
+  :focus-visible { @apply outline outline-2 outline-offset-2 outline-route; }
+}
+
+/* The reply text is Markdown. Only the few elements a short answer uses get styles. */
+.reply > * + * { margin-top: 0.5rem; }
+.reply ul { list-style: disc; padding-left: 1.25rem; }
+.reply ol { list-style: decimal; padding-left: 1.25rem; }
+.reply strong { font-weight: 600; }
+.reply a { color: theme('colors.route.DEFAULT'); text-decoration: underline; }
+
+/* Composer grows with what is typed, between one and eight lines (progressive: fixed height elsewhere). */
+.composer { field-sizing: content; min-block-size: 1lh; max-block-size: 8lh; }
+
+/* A small ring that turns while a turn runs. The only motion on the page. */
+.spinner {
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+  border-radius: 50%;
+  border: 2px solid theme('colors.rule');
+  border-top-color: theme('colors.route.DEFAULT');
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin { to { rotate: 1turn; } }
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation-duration: 4s; } /* slower, not stopped: it still says "working" */
+}
+
+/* Pick cards follow the width of the chat column, not the window.
+   Narrow: airline, times, then price and button on a bottom row. Wide: one row of three columns. */
+.picks { container-type: inline-size; }
+.flight-row { display: grid; }
+.flight-airline { padding: 0.75rem 1rem 0; }
+.flight-times { padding: 0.5rem 1rem 0.75rem; }
+.flight-action {
+  display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
+  padding: 0.5rem 1rem; border-top: 1px solid theme('colors.rule');
+}
+@container (min-width: 34rem) {
+  .flight-row { grid-template-columns: 10rem 1fr auto; align-items: center; padding: 0.75rem 0; }
+  .flight-airline, .flight-times { padding: 0 1rem; }
+  .flight-times { border-left: 1px solid theme('colors.rule'); }
+  .flight-action {
+    flex-direction: column; align-items: flex-end; gap: 0.375rem;
+    padding: 0 1rem; border-top: 0; border-left: 1px solid theme('colors.rule');
+  }
+}
