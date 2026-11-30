@@ -20,7 +20,7 @@ _CARDS = (
     "Channel note: search results, proposals, trips and expenses are shown to the user as cards right after your "
     "message, built from the tool result. So after a tool that returned picks, a proposal, trips or expenses, write "
     "one or two short sentences: what you found or proposed and what the user should do next. Do not list the items "
-    "or repeat prices, times, names or totals from the cards, and never show a proposal id. To book, change or "
+    "or repeat prices, times, names or totals from the cards, and never show a proposal id or its expiry time (the card shows it in the user's own time zone). To book, change or "
     "cancel a trip, the user clicks the Confirm button on the card."
 )
 _TERMINAL = (
