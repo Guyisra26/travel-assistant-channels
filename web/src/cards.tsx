@@ -29,22 +29,52 @@ export const hotelChoice = (h: HotelOffer) => `I'll take ${h.name}.`;
 
 export function CardView({ card, onDecide, ...choose }: { card: Card; onDecide: Decide } & Choose) {
   switch (card.kind) {
-    case 'flight_picks':
+    case 'flight_picks': {
+      const first = card.picks[0]?.offer;
+      if (!first) return null; // nothing found: the reply text says so
+      const oneDay = card.picks.every((p) => p.offer.depart_at.slice(0, 10) === first.depart_at.slice(0, 10));
+      const allSample = card.picks.every((p) => p.offer.source === 'fallback');
       return (
-        <ul className="picks space-y-2">
+        <PickGroup
+          title={`Flights from ${first.origin} to ${first.destination}`}
+          note={`${oneDay ? `${shortDate(first.depart_at)}, ` : ''}${options(card.picks.length)}`}
+          sample={allSample}
+        >
           {card.picks.map((p) => (
-            <FlightPick key={p.offer.id} {...p} action={<PickAction text={flightChoice(p.offer)} name={`${p.offer.airline} ${p.offer.flight_number}`} sentences={card.picks.map((q) => flightChoice(q.offer))} {...choose} />} />
+            <FlightPick
+              key={p.offer.id}
+              {...p}
+              sample={!allSample && p.offer.source === 'fallback'}
+              showDate={!oneDay}
+              action={<PickAction text={flightChoice(p.offer)} name={`${p.offer.airline} ${p.offer.flight_number}`} sentences={card.picks.map((q) => flightChoice(q.offer))} {...choose} />}
+            />
           ))}
-        </ul>
+        </PickGroup>
       );
-    case 'hotel_picks':
+    }
+    case 'hotel_picks': {
+      const first = card.picks[0]?.offer;
+      if (!first) return null;
+      const sameStay = card.picks.every((p) => p.offer.check_in === first.check_in && p.offer.check_out === first.check_out);
+      const allSample = card.picks.every((p) => p.offer.source === 'fallback');
       return (
-        <ul className="picks space-y-2">
+        <PickGroup
+          title={`Hotels in ${first.city}`}
+          note={`${sameStay ? `${stay(first)}, ` : ''}${options(card.picks.length)}`}
+          sample={allSample}
+        >
           {card.picks.map((p) => (
-            <HotelPick key={p.offer.id} {...p} action={<PickAction text={hotelChoice(p.offer)} name={p.offer.name} sentences={card.picks.map((q) => hotelChoice(q.offer))} {...choose} />} />
+            <HotelPick
+              key={p.offer.id}
+              {...p}
+              sample={!allSample && p.offer.source === 'fallback'}
+              showDate={!sameStay}
+              action={<PickAction text={hotelChoice(p.offer)} name={p.offer.name} sentences={card.picks.map((q) => hotelChoice(q.offer))} {...choose} />}
+            />
           ))}
-        </ul>
+        </PickGroup>
       );
+    }
     case 'trip_proposal':
       return <ProposalCard proposal={card} onDecide={onDecide} disabled={choose.disabled} />;
     case 'trips':
@@ -57,7 +87,7 @@ export function CardView({ card, onDecide, ...choose }: { card: Card; onDecide: 
 }
 
 /** The one frame every card kind uses: white, 1px rule, 8px radius. Content sets its own 16px sides. */
-function CardShell({ as: Tag = 'article', className = '', children }: { as?: 'article' | 'li' | 'section'; className?: string; children: ReactNode }) {
+function CardShell({ as: Tag = 'article', className = '', children }: { as?: 'article' | 'section'; className?: string; children: ReactNode }) {
   return <Tag className={`overflow-hidden rounded-lg border border-rule bg-white ${className}`}>{children}</Tag>;
 }
 
@@ -66,10 +96,44 @@ function SampleTag({ show }: { show: boolean }) {
   return show ? <span className="shrink-0 rounded bg-caution-tint px-1.5 text-xs font-medium text-caution">Sample data</span> : null;
 }
 
-/** Label and the server's reason on one line. The recommended pick differs by one thing only: a tinted header. */
+const options = (n: number) => (n === 1 ? '1 option' : `${n} options`);
+
+/** "3 nights, Tue 8 Dec to Fri 11 Dec" */
+const stay = (h: HotelOffer) => {
+  const nights = daysBetween(h.check_in, h.check_out);
+  return `${nights} ${nights === 1 ? 'night' : 'nights'}, ${shortDate(h.check_in)} to ${shortDate(h.check_out)}`;
+};
+
+/**
+ * All picks of one search in one card, so they read as a comparison: what was searched on top, a row per pick.
+ * "Sample data" sits in the header when every pick is sample data, else on the rows that are.
+ */
+function PickGroup({ title, note, sample, children }: { title: string; note: string; sample: boolean; children: ReactNode }) {
+  return (
+    <div className="picks">
+      <CardShell>
+        <header className="flex items-start justify-between gap-3 border-b border-rule px-4 py-3">
+          <div className="min-w-0">
+            <h3 className="font-semibold">{title}</h3>
+            <p className="text-xs text-muted">{note}</p>
+          </div>
+          <SampleTag show={sample} />
+        </header>
+        <ul className="divide-y divide-rule">{children}</ul>
+      </CardShell>
+    </div>
+  );
+}
+
+/** One row of a pick group. The recommended pick differs by one thing only: its row is tinted. */
+const PickRow = ({ label, children }: { label: PickLabel; children: ReactNode }) => (
+  <li className={label === 'best_overall' ? 'bg-route-tint/70' : ''}>{children}</li>
+);
+
+/** Label and the server's reason on one line, any policy note under them. */
 function PickHeader({ label, reason, sample, policy }: { label: PickLabel; reason: string; sample: boolean; policy?: PickPolicy }) {
   return (
-    <div className={`px-4 pb-1.5 pt-2.5 ${label === 'best_overall' ? 'bg-route-tint' : ''}`}>
+    <div className="px-4 pt-2.5">
       <div className="flex items-start justify-between gap-3">
         <p className="min-w-0">
           <span className="font-semibold">{LABELS[label]}</span> <span className="text-xs text-muted">{reason}</span>
@@ -123,7 +187,7 @@ const ActionSlot = ({ children }: { children: ReactNode }) => <span className="f
 
 const stopsText = (stops: number) => (stops === 0 ? 'Nonstop' : stops === 1 ? '1 stop' : `${stops} stops`);
 
-type PickProps<O> = { label: PickLabel; reason: string; offer: O; policy?: PickPolicy; action: ReactNode };
+type PickProps<O> = { label: PickLabel; reason: string; offer: O; policy?: PickPolicy; action: ReactNode; sample: boolean; showDate: boolean };
 
 /** Departure, a line carrying the duration and the stops, arrival. Airports under the times. */
 function Timeline({ flight: f }: { flight: FlightOffer }) {
@@ -164,10 +228,10 @@ function CarrierBadge({ flightNumber }: { flightNumber: string }) {
   );
 }
 
-function FlightPick({ label, reason, offer: f, policy, action }: PickProps<FlightOffer>) {
+function FlightPick({ label, reason, offer: f, policy, action, sample, showDate }: PickProps<FlightOffer>) {
   return (
-    <CardShell as="li">
-      <PickHeader label={label} reason={reason} sample={f.source === 'fallback'} policy={policy} />
+    <PickRow label={label}>
+      <PickHeader label={label} reason={reason} sample={sample} policy={policy} />
       <div className="pick-body flight-body">
         <div className="flex min-w-0 items-center gap-2.5">
           <CarrierBadge flightNumber={f.flight_number} />
@@ -176,7 +240,8 @@ function FlightPick({ label, reason, offer: f, policy, action }: PickProps<Fligh
               {f.airline}
             </p>
             <p className="text-xs text-muted">
-              {f.flight_number}, {shortDate(f.depart_at)}
+              {f.flight_number}
+              {showDate ? `, ${shortDate(f.depart_at)}` : ''}
             </p>
             <p className="text-xs capitalize text-muted">{f.cabin}</p>
           </div>
@@ -187,24 +252,21 @@ function FlightPick({ label, reason, offer: f, policy, action }: PickProps<Fligh
           <ActionSlot>{action}</ActionSlot>
         </div>
       </div>
-    </CardShell>
+    </PickRow>
   );
 }
 
-function HotelPick({ label, reason, offer: h, policy, action }: PickProps<HotelOffer>) {
-  const nights = daysBetween(h.check_in, h.check_out);
+function HotelPick({ label, reason, offer: h, policy, action, sample, showDate }: PickProps<HotelOffer>) {
   return (
-    <CardShell as="li">
-      <PickHeader label={label} reason={reason} sample={h.source === 'fallback'} policy={policy} />
+    <PickRow label={label}>
+      <PickHeader label={label} reason={reason} sample={sample} policy={policy} />
       <div className="pick-body hotel-body">
         <div className="min-w-0">
           <p className="line-clamp-2 font-semibold">{h.name}</p>
           <p className="text-xs text-muted">
             Rated {h.rating} of 5, {h.distance_to_center_km} km from the center
           </p>
-          <p className="text-xs text-muted">
-            {nights} {nights === 1 ? 'night' : 'nights'}, {shortDate(h.check_in)} to {shortDate(h.check_out)}
-          </p>
+          {showDate ? <p className="text-xs text-muted">{stay(h)}</p> : null}
         </div>
         <div className="pick-action">
           <div className="tabular-nums">
@@ -214,7 +276,7 @@ function HotelPick({ label, reason, offer: h, policy, action }: PickProps<HotelO
           <ActionSlot>{action}</ActionSlot>
         </div>
       </div>
-    </CardShell>
+    </PickRow>
   );
 }
 

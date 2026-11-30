@@ -24,6 +24,13 @@ describe('CardView', () => {
     { label: 'cheapest', reason: 'Lowest price.', offer: flight('f2', 'LY 2373', 21000) },
   ] };
 
+  it('groups the picks of one search under what was searched', () => {
+    const html = render(picks, { live: true });
+    expect(html).toContain('Flights from TLV to BER');
+    expect(html).toContain('Tue 8 Dec, 2 options');
+    expect(render({ kind: 'flight_picks', picks: [] })).toBe('');
+  });
+
   it('offers Choose on every pick of the latest reply', () => {
     expect(render(picks, { live: true }).match(/>Choose</g)).toHaveLength(2);
   });
