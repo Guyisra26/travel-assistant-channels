@@ -15,6 +15,8 @@ class Settings:
     # Both must be set for the Slack channel to be mounted; None means the server runs without Slack.
     slack_bot_token: str | None = None
     slack_signing_secret: str | None = None
+    # Signs the web identity cookie. None: the web channel makes a random one each start.
+    session_secret: str | None = None
 
 
 def load_settings() -> Settings:
@@ -24,4 +26,5 @@ def load_settings() -> Settings:
         cookie_secure=os.environ.get("COOKIE_SECURE", "").lower() in {"1", "true"},
         slack_bot_token=os.environ.get("SLACK_BOT_TOKEN") or None,
         slack_signing_secret=os.environ.get("SLACK_SIGNING_SECRET") or None,
+        session_secret=os.environ.get("SESSION_SECRET") or None,
     )

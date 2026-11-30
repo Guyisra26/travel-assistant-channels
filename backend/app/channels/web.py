@@ -3,7 +3,8 @@
 Like every channel it does two things only: decide the conversation key and
 show the reply. The key is "web:<uid>", where uid comes from a cookie this
 server issues. It never comes from the request body, so a browser can only
-ever reach its own conversation.
+ever reach its own conversation. The cookie is "<uid>.<signature>", signed with
+the session secret: a cookie this server did not sign counts as no cookie.
 
 A trip proposal is confirmed or cancelled by its own endpoint, by code alone:
 no model is called. The proposal must be this browser's; anyone else's id is
@@ -20,6 +21,9 @@ loop's one thread and never interleaves with a running turn's writes.
 """
 
 import asyncio
+import base64
+import hashlib
+import hmac
 import json
 import logging
 import secrets
@@ -65,14 +69,17 @@ def create_app(runner: Runner, conversations: Conversations, booking: Booking, s
     # Turns still running. Holding each task here until it is done means a turn
     # finishes and is saved even after its browser has gone away.
     running: set[asyncio.Task] = set()
+    if not settings.session_secret:
+        log.warning("SESSION_SECRET is not set: using a random one, so web identities will not survive a restart.")
+    secret = (settings.session_secret or secrets.token_urlsafe(32)).encode()
 
     @app.middleware("http")
     async def identify(request: Request, call_next):
-        """Give each browser a random id the first time it calls, and remember it in a cookie."""
+        """Give each browser a random id the first time it calls, and remember it in a signed cookie."""
         if request.url.path == "/slack/events":  # Slack's servers, not a browser: no id, no cookie
             return await call_next(request)
-        uid = request.cookies.get(COOKIE_NAME)
-        is_new = not uid
+        uid = _verified(secret, request.cookies.get(COOKIE_NAME, ""))
+        is_new = uid is None
         if is_new:
             uid = secrets.token_urlsafe(32)
         request.state.uid = uid
@@ -80,7 +87,7 @@ def create_app(runner: Runner, conversations: Conversations, booking: Booking, s
         if is_new:
             response.set_cookie(
                 COOKIE_NAME,
-                uid,
+                f"{uid}.{_signature(secret, uid)}",
                 max_age=COOKIE_MAX_AGE,
                 path="/",
                 httponly=True,  # page scripts cannot read it
@@ -184,6 +191,18 @@ def create_app(runner: Runner, conversations: Conversations, booking: Booking, s
 def _key(request: Request) -> str:
     """The conversation key, from the id the cookie carries."""
     return f"web:{request.state.uid}"
+
+
+def _signature(secret: bytes, uid: str) -> str:
+    """HMAC-SHA256 of the id, base64url without padding."""
+    return base64.urlsafe_b64encode(hmac.new(secret, uid.encode(), hashlib.sha256).digest()).rstrip(b"=").decode()
+
+
+def _verified(secret: bytes, cookie: str) -> str | None:
+    """The id in a "<uid>.<signature>" cookie this server signed, or None for anything else."""
+    uid, _, signature = cookie.rpartition(".")
+    # Compared as bytes: compare_digest refuses str with non-ASCII characters, and a cookie may hold any.
+    return uid if uid and hmac.compare_digest(signature.encode(), _signature(secret, uid).encode()) else None
 
 
 def _new_text(run: RunAgentInput) -> str:

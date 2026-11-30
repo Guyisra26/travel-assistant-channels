@@ -48,7 +48,7 @@ class Clock:
         return self.at
 
 
-def make_app(tmp_path, model, cookie_secure=False, runner_class=Runner, clock=None):
+def make_app(tmp_path, model, cookie_secure=False, runner_class=Runner, clock=None, session_secret=None):
     db = tmp_path / "web.db"
     conn = connect(db)
     conversations = Conversations(conn)
@@ -60,8 +60,18 @@ def make_app(tmp_path, model, cookie_secure=False, runner_class=Runner, clock=No
         booking=booking,
         today=lambda: date(2026, 11, 29),
     )
-    settings = Settings(model_id="unused", database_path=str(db), cookie_secure=cookie_secure)
+    settings = Settings(model_id="unused", database_path=str(db), cookie_secure=cookie_secure, session_secret=session_secret)
     return create_app(runner, conversations, booking, settings)
+
+
+def key_of(client: TestClient) -> str:
+    """The conversation key of this client's browser: its cookie's id, without the signature."""
+    return f"web:{client.cookies['uid'].split('.')[0]}"
+
+
+def issued_id(response) -> str:
+    """The id in the uid cookie this response sets."""
+    return response.headers["set-cookie"].split(";")[0].removeprefix("uid=").split(".")[0]
 
 
 def stored(tmp_path) -> Conversations:
@@ -123,6 +133,45 @@ def test_cookie_is_secure_only_when_configured(tmp_path, secure):
     assert ("secure" in cookie.lower()) is secure
 
 
+@pytest.mark.parametrize(
+    "forge",
+    [
+        lambda cookie: cookie.split(".")[0],  # the id alone, as if it had leaked
+        lambda cookie: cookie[:-1] + ("B" if cookie.endswith("A") else "A"),  # the signature edited
+    ],
+    ids=["unsigned", "tampered signature"],
+)
+def test_a_cookie_this_server_did_not_sign_gets_a_new_id_and_none_of_the_history(tmp_path, forge):
+    app = make_app(tmp_path, scripted("for alice").model)
+    alice = TestClient(app)
+    alice.post("/api/chat", json=chat_body("alice secret plan"))
+    eve = TestClient(app, cookies={"uid": forge(alice.cookies["uid"])})
+    response = eve.get("/api/history")
+    assert response.json() == EMPTY_HISTORY
+    assert issued_id(response) not in ("", key_of(alice).removeprefix("web:"))
+
+
+def test_a_signed_cookie_is_the_same_browser_in_any_client(tmp_path):
+    app = make_app(tmp_path, scripted("for alice").model)
+    alice = TestClient(app)
+    alice.post("/api/chat", json=chat_body("alice secret plan"))
+    again = TestClient(app, cookies={"uid": alice.cookies["uid"]})
+    response = again.get("/api/history")
+    assert "set-cookie" not in response.headers
+    assert [m["text"] for m in response.json()["messages"]] == ["alice secret plan", "for alice"]
+
+
+@pytest.mark.parametrize(("secret", "kept"), [("same-secret-on-both-starts", True), (None, False)])
+def test_an_identity_survives_a_restart_only_with_a_session_secret(tmp_path, caplog, secret, kept):
+    before = TestClient(make_app(tmp_path, scripted("hi").model, session_secret=secret))
+    before.post("/api/chat", json=chat_body("hello"))
+    with caplog.at_level(logging.WARNING, logger="app.channels.web"):
+        restarted = make_app(tmp_path, scripted("hi").model, session_secret=secret)
+    shown = TestClient(restarted, cookies={"uid": before.cookies["uid"]}).get("/api/history").json()["messages"]
+    assert bool(shown) is kept
+    assert ("SESSION_SECRET is not set" in caplog.text) is not kept
+
+
 def test_chat_streams_the_tool_call_then_its_card_then_the_reply(tmp_path):
     client = TestClient(make_app(tmp_path, scripted(ToolCallPart("search_flights", FLIGHT_ARGS), "Three picks.").model))
     response = client.post("/api/chat", json=chat_body("flights to Berlin on Dec 7"))
@@ -143,7 +192,7 @@ def test_chat_streams_the_tool_call_then_its_card_then_the_reply(tmp_path):
     assert tool_start["toolCallId"] == tool_args["toolCallId"] == tool_end["toolCallId"]
     # The id is the model's own id for the call, as saved in the model's context.
     [saved_call] = [
-        p for m in stored(tmp_path).context(f"web:{client.cookies['uid']}") if isinstance(m, ModelResponse)
+        p for m in stored(tmp_path).context(key_of(client)) if isinstance(m, ModelResponse)
         for p in m.parts if isinstance(p, ToolCallPart)
     ]
     assert tool_start["toolCallId"] == saved_call.tool_call_id
@@ -252,7 +301,7 @@ def test_history_comes_in_pages_newest_first(tmp_path):
     client.get("/api/health")  # get an id
     store = stored(tmp_path)
     for n in range(5):
-        store.add_message(f"web:{client.cookies['uid']}", "user", f"m{n}")
+        store.add_message(key_of(client), "user", f"m{n}")
 
     def page(query: str) -> tuple[list[str], bool, int]:
         body = client.get(f"/api/history?{query}").json()
@@ -411,7 +460,7 @@ def test_confirm_twice_books_once_and_saves_the_message_once(tmp_path):
     assert second.status_code == 200
     assert second.json() == {"card": first["card"], "message": None}
     assert [m["text"] for m in client.get("/api/history").json()["messages"]].count(first["message"]["text"]) == 1
-    assert len(Bookings(connect(tmp_path / "web.db")).trips(f"web:{client.cookies['uid']}")) == 1
+    assert len(Bookings(connect(tmp_path / "web.db")).trips(key_of(client))) == 1
 
 
 def test_another_browsers_proposal_is_not_found(tmp_path):
@@ -442,7 +491,7 @@ def test_cancel_then_confirm_is_a_conflict_with_the_current_card(tmp_path):
     assert "cancelled" in response.json()["detail"]
     assert response.json()["card"]["status"] == "cancelled"
     assert [m["text"] for m in client.get("/api/history").json()["messages"]].count("Proposal cancelled.") == 1
-    assert Bookings(connect(tmp_path / "web.db")).trips(f"web:{client.cookies['uid']}") == []
+    assert Bookings(connect(tmp_path / "web.db")).trips(key_of(client)) == []
 
 
 def test_cancelling_a_confirmed_proposal_is_a_conflict(tmp_path):
@@ -473,7 +522,7 @@ def test_confirm_never_calls_the_model(tmp_path):
     clock = Clock()
     client = TestClient(make_app(tmp_path, broken_model(), clock=clock))
     client.get("/api/health")
-    key = f"web:{client.cookies['uid']}"
+    key = key_of(client)
     booking = Booking(Bookings(connect(tmp_path / "web.db")), now=clock)
     booking.remember_offers(key, [p.offer for p in Catalog(FallbackProvider()).hotels("Berlin", date(2026, 12, 7), date(2026, 12, 9))])
     proposal_id = booking.propose_trip(key, hotel_offer_id=IN_POLICY_HOTEL).proposal.id
@@ -486,7 +535,7 @@ def test_confirm_never_calls_the_model(tmp_path):
 def test_confirming_a_cancellation_proposal_cancels_the_trip(tmp_path):
     client = TestClient(make_app(tmp_path, broken_model()))
     client.get("/api/health")
-    key = f"web:{client.cookies['uid']}"
+    key = key_of(client)
     booking = Booking(Bookings(connect(tmp_path / "web.db")), now=Clock())
     booking.remember_offers(key, [p.offer for p in Catalog(FallbackProvider()).hotels("Berlin", date(2026, 12, 7), date(2026, 12, 9))])
     trip = booking.confirm(key, booking.propose_trip(key, hotel_offer_id=IN_POLICY_HOTEL).proposal.id).trip

@@ -16,6 +16,8 @@ services:
         value: "true"
       - key: MODEL_ID
         value: anthropic:claude-opus-5-5
+      - key: SESSION_SECRET
+        generateValue: true # Render makes a random one once and keeps it, so identities survive deploys
       # Secrets: typed into Render's dashboard, never committed.
       - key: ANTHROPIC_API_KEY
         sync: false
