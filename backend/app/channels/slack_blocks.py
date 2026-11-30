@@ -8,15 +8,16 @@ A card's numbers come from the card, which is the tool's own result, never the
 model's prose. Values from an offer are escaped, so a hotel called "<!here>"
 cannot ping anyone.
 
-A pending trip proposal carries Confirm and Cancel buttons. A click comes back
-to /slack/events with the button's action id and its value, the proposal id;
-the channel then redraws the message from the stored cards, without buttons.
+A pending proposal (a new trip, a flight change or a trip's cancellation)
+carries Confirm and Cancel buttons. A click comes back to /slack/events with
+the button's action id and its value, the proposal id; the channel then
+redraws the message from the stored cards, without buttons.
 """
 
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from app.services.booking import SIMULATED
+from app.services.booking import SIMULATED_BY_KIND
 
 # Slack's limit for the text of ALL markdown blocks in one message together, so
 # splitting the text into several blocks would not let a longer reply through.
@@ -34,7 +35,10 @@ LABELS = {
 SYMBOLS = {"EUR": "€"}
 # The action ids a Confirm or Cancel click sends back.
 CONFIRM_ACTION, CANCEL_ACTION = "proposal_confirm", "proposal_cancel"
-TRIP_STATUS = {"booked": "Booked", "sent_for_review": "Sent for manager review"}
+TRIP_STATUS = {"booked": "Booked", "sent_for_review": "Sent for manager review", "cancelled": "Cancelled"}
+# Per kind of proposal: what a confirmed one did, and the label of its Confirm button.
+DONE = {"trip": "Booked", "flight_change": "Flight changed", "trip_cancellation": "Trip cancelled"}
+CONFIRM_LABEL = {"trip": "Confirm", "flight_change": "Confirm change", "trip_cancellation": "Confirm cancellation"}
 
 
 def blocks_for_reply(text: str, cards: list[dict]) -> list[dict]:
@@ -48,7 +52,9 @@ def blocks_for_reply(text: str, cards: list[dict]) -> list[dict]:
 
 
 def money(cents: int, currency: str) -> str:
-    """€296 for a whole amount, €296.50 otherwise; 296.50 USD for a currency without a known symbol."""
+    """€296 for a whole amount, €296.50 otherwise; 296.50 USD for a currency without a known symbol; -€40 for a refund."""
+    if cents < 0:
+        return f"-{money(-cents, currency)}"
     amount = f"{cents // 100}" if cents % 100 == 0 else f"{cents // 100}.{cents % 100:02d}"
     symbol = SYMBOLS.get(currency)
     return f"{symbol}{amount}" if symbol else f"{amount} {currency}"
@@ -99,26 +105,39 @@ _PROPOSAL_ITEMS = (("Flight", "outbound", _flight), ("Return flight", "return_fl
 
 
 def _proposal(card: dict) -> list[dict]:
-    """The offers and the total, each policy note, where it stands, and while it is pending, Confirm and Cancel."""
+    """What it does and its money, each policy note, where it stands, and while it is pending, Confirm and Cancel."""
+    kind, currency, code = card.get("proposal_kind", "trip"), card["currency"], card["confirmation_code"]
     items = [f"*{name}* · {describe(card[field])}" for name, field, describe in _PROPOSAL_ITEMS if card[field]]
-    items.append(f"Total *{money(card['total_cents'], card['currency'])}*")
+    if kind == "flight_change":
+        name, field = ("Flight", "outbound") if card["changed_leg"] == "outbound" else ("Return flight", "return_flight")
+        difference = card["difference_cents"]
+        items = [
+            f"*Change trip {code}*",
+            f"*New {name.lower()}* · {_flight(card[field])}\nwas: {_flight(card['previous_flight'])}",
+            f"Fare difference *{'+' if difference > 0 else ''}{money(difference, currency)}* · "
+            f"New total *{money(card['total_cents'], currency)}*",
+        ]
+    elif kind == "trip_cancellation":
+        items = [f"*Cancel trip {code}*", *items, f"Refund *{money(-card['difference_cents'], currency)}*"]
+    else:
+        items.append(f"Total *{money(card['total_cents'], currency)}*")
     blocks = [_section("\n\n".join(items))]
     blocks += [_context(violation["message"]) for violation in card["policy"]["violations"]]
     if card["business_reason"]:
         blocks.append(_context(f"Business reason: {card['business_reason']}"))
     blocks.append({"type": "section", "text": {"type": "plain_text", "text": _status(card)}})
-    blocks.append(_context(SIMULATED))
+    blocks.append(_context(SIMULATED_BY_KIND[kind]))
     if card["status"] == "pending":
         blocks.append(_buttons(card))
     return blocks
 
 
 def _status(card: dict) -> str:
-    code = card["confirmation_code"]
+    code, kind = card["confirmation_code"], card.get("proposal_kind", "trip")
     if card["status"] == "pending":
         return f"Waiting for your confirmation. Expires at {datetime.fromisoformat(card['expires_at']).astimezone(UTC):%H:%M} UTC."
     return {
-        "confirmed": f"Booked. Confirmation {code}.",
+        "confirmed": f"{DONE[kind]}. Confirmation {code}.",
         "sent_for_review": f"Sent for manager review. Confirmation {code}.",
         "cancelled": "Cancelled.",
         "expired": "Expired.",
@@ -127,15 +146,17 @@ def _status(card: dict) -> str:
 
 def _buttons(card: dict) -> dict:
     """Confirm and Cancel. Each carries the proposal id as its value; the click is checked against the clicking user."""
-    proposal_id = card["proposal_id"]
-    confirm = "Send for manager review" if card["policy"]["level"] == "soft" else "Confirm"
+    proposal_id, kind = card["proposal_id"], card.get("proposal_kind", "trip")
+    confirm = "Send for manager review" if card["policy"]["level"] == "soft" else CONFIRM_LABEL[kind]
+    # Next to "Confirm cancellation", a plain "Cancel" would read as cancelling the trip.
+    dismiss = "Keep trip" if kind == "trip_cancellation" else "Cancel"
     return {
         "type": "actions",
         "block_id": f"proposal:{proposal_id}",
         "elements": [
             {"type": "button", "action_id": CONFIRM_ACTION, "style": "primary",
              "text": {"type": "plain_text", "text": confirm}, "value": proposal_id},
-            {"type": "button", "action_id": CANCEL_ACTION, "text": {"type": "plain_text", "text": "Cancel"}, "value": proposal_id},
+            {"type": "button", "action_id": CANCEL_ACTION, "text": {"type": "plain_text", "text": dismiss}, "value": proposal_id},
         ],
     }
 

@@ -1,5 +1,6 @@
 from datetime import date
 
+import pytest
 from pydantic_ai.messages import RetryPromptPart, ToolCallPart, ToolReturnPart
 
 from app.assistant.agent import build_agent
@@ -40,10 +41,13 @@ def retry_prompts(result) -> list[str]:
 HOTELS_BERLIN = ToolCallPart("search_hotels", {"city": "Berlin", "check_in": "2026-12-07", "check_out": "2026-12-09"})
 
 
-async def test_agent_exposes_exactly_five_tools_and_none_executes():
+async def test_agent_exposes_exactly_seven_tools_and_none_executes():
     script = scripted("hello")
     await build_agent(script.model).run("hi", deps=deps())
-    assert script.tool_names_seen == {"search_flights", "search_hotels", "propose_trip", "get_my_trips", "get_my_expenses"}
+    assert script.tool_names_seen == {
+        "search_flights", "search_hotels", "propose_trip", "propose_flight_change", "propose_trip_cancellation",
+        "get_my_trips", "get_my_expenses",
+    }
     # The user is never an argument: the two read tools take none at all.
     assert script.tool_schemas_seen["get_my_trips"]["properties"] == {}
     assert script.tool_schemas_seen["get_my_expenses"]["properties"] == {}
@@ -56,6 +60,29 @@ async def test_propose_trip_takes_offer_ids_and_a_reason_and_no_user():
     assert set(schema["properties"]) == {"flight_offer_id", "return_flight_offer_id", "hotel_offer_id", "business_reason"}
     assert schema.get("additionalProperties") is False
     assert "does not book" in script.tool_descriptions_seen["propose_trip"]
+
+
+async def test_change_and_cancel_take_a_trip_id_and_no_user_and_change_nothing_themselves():
+    script = scripted("hello")
+    await build_agent(script.model).run("hi", deps=deps())
+    change, cancel = script.tool_schemas_seen["propose_flight_change"], script.tool_schemas_seen["propose_trip_cancellation"]
+    assert set(change["properties"]) == {"trip_id", "leg", "new_flight_offer_id", "business_reason"}
+    assert change["properties"]["leg"]["enum"] == ["outbound", "return"]
+    assert set(cancel["properties"]) == {"trip_id"}
+    for name in ("propose_flight_change", "propose_trip_cancellation"):
+        assert "until the user confirms" in script.tool_descriptions_seen[name]
+    assert "whole trip" in script.tool_descriptions_seen["propose_trip_cancellation"]
+
+
+@pytest.mark.parametrize(
+    "call",
+    [ToolCallPart("propose_flight_change", {"trip_id": 99, "leg": "outbound", "new_flight_offer_id": "FL-X"}),
+     ToolCallPart("propose_trip_cancellation", {"trip_id": 99})],
+)
+async def test_a_trip_id_the_user_does_not_have_is_sent_back_to_the_model(call):
+    result = await build_agent(scripted(call, "Which trip?").model).run("change it", deps=deps())
+    assert "get_my_trips" in retry_prompts(result)[0]
+    assert result.output == "Which trip?"
 
 
 async def test_model_is_told_todays_date():

@@ -20,13 +20,13 @@ _CARDS = (
     "Channel note: search results, proposals, trips and expenses are shown to the user as cards right after your "
     "message, built from the tool result. So after a tool that returned picks, a proposal, trips or expenses, write "
     "one or two short sentences: what you found or proposed and what the user should do next. Do not list the items "
-    "or repeat prices, times, names or totals from the cards, and never show a proposal id. To book, the user clicks "
-    "the Confirm button on the card."
+    "or repeat prices, times, names or totals from the cards, and never show a proposal id. To book, change or "
+    "cancel a trip, the user clicks the Confirm button on the card."
 )
 _TERMINAL = (
     "Channel note: this is a terminal; there are no cards, so the user sees only your text. List every pick with its "
     "label and reason exactly as given, and its key numbers (price, times, stops; or price a night, rating, distance). "
-    "To book, the user types `confirm` (or `cancel` to drop the proposal)."
+    "To book, change or cancel a trip, the user types `confirm` (or `cancel` to drop the proposal)."
 )
 _CHANNEL_NOTES = {"web": _CARDS, "slack": _CARDS, "terminal": _TERMINAL}
 
@@ -37,7 +37,10 @@ def build_agent(model: Model | str | None = None) -> Agent[Deps, str]:
         model or load_settings().model_id,
         deps_type=Deps,
         instructions=_INSTRUCTIONS,
-        tools=[tools.search_flights, tools.search_hotels, tools.propose_trip, tools.get_my_trips, tools.get_my_expenses],
+        tools=[
+            tools.search_flights, tools.search_hotels, tools.propose_trip, tools.propose_flight_change,
+            tools.propose_trip_cancellation, tools.get_my_trips, tools.get_my_expenses,
+        ],
         # How many times in a row a tool may reject the model's input before the turn fails.
         retries=3,
     )

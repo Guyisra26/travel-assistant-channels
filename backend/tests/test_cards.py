@@ -25,13 +25,18 @@ def test_a_result_that_is_not_a_list_has_no_card(content):
 PROPOSAL_CARD = {"kind": "trip_proposal", "proposal_id": "p1", "status": "pending"}
 
 
-def test_a_proposed_trip_becomes_its_proposal_card():
-    assert card_for("propose_trip", {"status": "proposed", "proposal": PROPOSAL_CARD}) == PROPOSAL_CARD
+PROPOSE_TOOLS = ["propose_trip", "propose_flight_change", "propose_trip_cancellation"]
 
 
+@pytest.mark.parametrize("tool_name", PROPOSE_TOOLS)
+def test_a_proposal_that_was_made_becomes_its_proposal_card(tool_name):
+    assert card_for(tool_name, {"status": "proposed", "proposal": PROPOSAL_CARD}) == PROPOSAL_CARD
+
+
+@pytest.mark.parametrize("tool_name", PROPOSE_TOOLS)
 @pytest.mark.parametrize("content", [{"status": "needs_reason", "violations": []}, {"status": "blocked", "violations": []}, "x"])
-def test_a_proposal_that_was_not_made_has_no_card(content):
-    assert card_for("propose_trip", content) is None
+def test_a_proposal_that_was_not_made_has_no_card(tool_name, content):
+    assert card_for(tool_name, content) is None
 
 
 class FakeBooking:

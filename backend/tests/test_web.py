@@ -476,3 +476,18 @@ def test_confirm_never_calls_the_model(tmp_path):
     assert response.status_code == 200
     assert response.json()["card"]["status"] == "confirmed"
     assert response.json()["message"]["text"].startswith("Booked.")
+
+
+def test_confirming_a_cancellation_proposal_cancels_the_trip(tmp_path):
+    client = TestClient(make_app(tmp_path, broken_model()))
+    client.get("/api/health")
+    key = f"web:{client.cookies['uid']}"
+    booking = Booking(Bookings(connect(tmp_path / "web.db")), now=Clock())
+    booking.remember_offers(key, [p.offer for p in Catalog(FallbackProvider()).hotels("Berlin", date(2026, 12, 7), date(2026, 12, 9))])
+    trip = booking.confirm(key, booking.propose_trip(key, hotel_offer_id=IN_POLICY_HOTEL).proposal.id).trip
+    proposal_id = booking.propose_trip_cancellation(key, trip.id).proposal.id
+    response = client.post(f"/api/proposals/{proposal_id}/confirm")
+    assert response.status_code == 200
+    assert (response.json()["card"]["status"], response.json()["card"]["proposal_kind"]) == ("confirmed", "trip_cancellation")
+    assert response.json()["message"]["text"].startswith("Trip cancelled. Refund €174.")
+    assert [t["status"] for t in booking.trips(key)] == ["cancelled"]

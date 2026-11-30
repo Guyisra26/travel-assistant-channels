@@ -82,12 +82,24 @@ class TripPlan(Frozen):
     hotel: HotelOffer | None = None
 
 
+class FlightChange(Frozen):
+    """Which flight of a trip a change replaces, and the flight it replaces."""
+
+    leg: Literal["outbound", "return"]
+    previous: FlightOffer
+
+
 class Proposal(Frozen):
-    """A trip the model proposed and only the user can confirm. "Expired" is computed from expires_at."""
+    """What the model proposed and only the user can confirm: a new trip, a flight change or a trip's cancellation.
+
+    "Expired" is computed from expires_at. `plan` is the trip as it will be
+    (for a cancellation: as it is), and `trip_id` the trip a change or a
+    cancellation acts on.
+    """
 
     id: str
     user_id: str
-    kind: Literal["trip"]
+    kind: Literal["trip", "flight_change", "trip_cancellation"]
     status: Literal["pending", "confirmed", "cancelled"]
     plan: TripPlan
     total_cents: int
@@ -99,12 +111,13 @@ class Proposal(Frozen):
     expires_at: datetime
     decided_at: datetime | None
     trip_id: int | None
+    change: FlightChange | None = None  # only for a flight change
 
 
 class Trip(Frozen):
     id: int
     user_id: str
-    status: Literal["booked", "sent_for_review"]
+    status: Literal["booked", "sent_for_review", "cancelled"]
     plan: TripPlan
     total_cents: int
     currency: str

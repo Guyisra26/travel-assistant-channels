@@ -12,7 +12,7 @@ import sqlite3
 
 _PROPOSAL_COLUMNS = (
     "id", "user_id", "kind", "status", "plan_json", "total_cents", "currency", "requires_review",
-    "business_reason", "violations_json", "created_at", "expires_at",
+    "business_reason", "violations_json", "created_at", "expires_at", "trip_id", "change_json",
 )
 
 
@@ -84,6 +84,40 @@ class Bookings:
             )
             self._conn.execute("UPDATE proposals SET trip_id = ? WHERE id = ? AND user_id = ?", (trip_id, proposal_id, user_id))
             return trip_id
+
+    def apply(self, user_id: str, proposal_id: str, now: str, trip_id: int, trip: dict, expense: dict | None) -> bool:
+        """Confirm a change or a cancellation of a trip: update the trip and record its expense, in one transaction.
+
+        Like confirm, only a pending, unexpired proposal of this user's is
+        applied; otherwise nothing is written and it returns False. Every other
+        pending proposal on the same trip is cancelled: it was built on the trip
+        as it was, so it must never be confirmed later.
+        """
+        with self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            changed = self._conn.execute(
+                """
+                UPDATE proposals SET status = 'confirmed', decided_at = ?
+                WHERE id = ? AND user_id = ? AND status = 'pending' AND expires_at > ?
+                """,
+                (now, proposal_id, user_id, now),
+            ).rowcount
+            if changed != 1:
+                return False
+            self._conn.execute(
+                "UPDATE trips SET status = ?, plan_json = ?, total_cents = ? WHERE id = ? AND user_id = ?",
+                (trip["status"], trip["plan_json"], trip["total_cents"], trip_id, user_id),
+            )
+            if expense:
+                self._conn.execute(
+                    "INSERT INTO expenses (user_id, trip_id, description, amount_cents, currency, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                    (user_id, trip_id, expense["description"], expense["amount_cents"], expense["currency"], now),
+                )
+            self._conn.execute(
+                "UPDATE proposals SET status = 'cancelled', decided_at = ? WHERE user_id = ? AND trip_id = ? AND status = 'pending'",
+                (now, user_id, trip_id),
+            )
+            return True
 
     def cancel(self, user_id: str, proposal_id: str, now: str) -> bool:
         """Cancel this user's proposal if it is pending. Returns whether it did."""

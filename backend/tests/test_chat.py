@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import UTC, date, datetime
 
 from app.assistant.cards import card_for
 from app.assistant.runner import CardReady
@@ -11,10 +11,11 @@ from app.storage.conversations import Conversations
 from app.storage.db import connect
 
 KEY = "terminal:dana"
+NOW = datetime(2026, 11, 29, 10, tzinfo=UTC)  # fixed, so a change of a flight on 2026-12-07 is always before it departs
 
 
 def booking_with_two_proposals(tmp_path) -> tuple[Booking, str, str]:
-    booking = Booking(Bookings(connect(tmp_path / "c.db")))
+    booking = Booking(Bookings(connect(tmp_path / "c.db")), now=lambda: NOW)
     picks = Catalog(FallbackProvider()).flights("Tel Aviv", "Berlin", date(2026, 12, 7))
     booking.remember_offers(KEY, [p.offer for p in picks])
     older, newer = (booking.propose_trip(KEY, flight_offer_id=p.offer.id).proposal.id for p in picks[:2])
@@ -44,6 +45,20 @@ def test_a_proposal_card_is_printed_as_one_line(tmp_path, capsys):
     line = capsys.readouterr().out.strip()
     assert line.startswith("[proposal]") and "\n" not in line
     assert f"€{card['total_cents'] // 100}" in line and "policy ok" in line and "type confirm to book" in line
+
+
+def test_a_change_and_a_cancellation_card_say_what_confirm_does(tmp_path, capsys):
+    booking, older, newer = booking_with_two_proposals(tmp_path)
+    trip = booking.confirm(KEY, older).trip
+    change = booking.card(KEY, booking.propose_flight_change(KEY, trip.id, "outbound", booking.card(KEY, newer)["outbound"]["id"]).proposal.id)
+    cancellation = booking.card(KEY, booking.propose_trip_cancellation(KEY, trip.id).proposal.id)
+    for card in (change, cancellation):
+        print_event(CardReady(tool_call_id="t1", card=card))
+    change_line, cancel_line = capsys.readouterr().out.strip().split("\n")
+    assert "change the outbound flight" in change_line and "fare difference" in change_line
+    assert change_line.endswith("type confirm to change")
+    assert f"cancel trip {trip.confirmation_code}, refund €{trip.total_cents // 100}" in cancel_line
+    assert cancel_line.endswith("type confirm to cancel")
 
 
 def test_trips_and_expenses_cards_are_printed_as_one_line_each(tmp_path, capsys):

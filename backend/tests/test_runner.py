@@ -1,5 +1,5 @@
 import asyncio
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 from pydantic_ai.messages import ModelRequest, ModelResponse, ToolCallPart, ToolReturnPart
@@ -45,8 +45,8 @@ def make_runner(tmp_path, model) -> Runner:
 
 
 def booking_of(tmp_path) -> Booking:
-    """The booking service over the runner's database, on its own connection."""
-    return Booking(Bookings(connect(tmp_path / "t.db")))
+    """The booking service over the runner's database, on its own connection, at a fixed time before the searched flights."""
+    return Booking(Bookings(connect(tmp_path / "t.db")), now=lambda: datetime(2026, 11, 29, 10, tzinfo=UTC))
 
 
 def stored(tmp_path) -> Conversations:
@@ -282,8 +282,8 @@ async def test_tools_run_on_the_event_loop_thread_so_the_database_is_never_used_
 
 # How the channel shows results, and how the user confirms
 
-BUTTON = "To book, the user clicks the Confirm button on the card."
-TYPE_CONFIRM = "To book, the user types `confirm`"
+BUTTON = "To book, change or cancel a trip, the user clicks the Confirm button on the card."
+TYPE_CONFIRM = "To book, change or cancel a trip, the user types `confirm`"
 
 
 @pytest.mark.parametrize(
@@ -354,3 +354,28 @@ async def test_after_confirms_my_trips_and_expenses_show_this_users_rows_newest_
     assert (expenses_card["total_cents"], expenses_card["currency"]) == (flight["price_cents"] + 2 * hotel_total, "EUR")
     assert bobs not in repr(reply.cards)
     assert len({e["trip_id"] for e in expenses_card["expenses"]}) == 2
+
+
+# Change a flight and cancel a trip
+
+
+async def test_a_flight_change_and_a_cancellation_each_yield_a_proposal_card_and_change_nothing(tmp_path):
+    booking = booking_of(tmp_path)
+    book(booking, "web:u1", flight_offer_id=flight_picks()[0]["offer"]["id"])
+    [trip] = booking.trips("web:u1")
+    next_day = {**FLIGHT_ARGS, "day": "2026-12-08"}
+    new_flight = Catalog(FallbackProvider()).flights("Tel Aviv", "Berlin", date(2026, 12, 8))[0].offer
+    script = scripted(
+        ToolCallPart("search_flights", next_day),
+        ToolCallPart("propose_flight_change", {"trip_id": trip["id"], "leg": "outbound", "new_flight_offer_id": new_flight.id}),
+        ToolCallPart("propose_trip_cancellation", {"trip_id": trip["id"]}),
+        "Confirm the one you want.",
+    )
+    seen = []
+    reply = await make_runner(tmp_path, script.model).run_turn("web:u1", "move it a day, or cancel it", seen.append)
+    picks, change, cancellation = reply.cards
+    assert (picks["kind"], change["kind"], cancellation["kind"]) == ("flight_picks", "trip_proposal", "trip_proposal")
+    assert (change["proposal_kind"], change["trip_id"], change["outbound"]["id"]) == ("flight_change", trip["id"], new_flight.id)
+    assert (cancellation["proposal_kind"], cancellation["trip_id"]) == ("trip_cancellation", trip["id"])
+    assert [e.card for e in seen if isinstance(e, CardReady)] == reply.cards
+    assert booking.trips("web:u1") == [trip]  # nothing changed until the user confirms

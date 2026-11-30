@@ -14,6 +14,7 @@ event loop's single thread, like everything else that touches the database.
 """
 
 from datetime import date
+from typing import Literal
 
 from pydantic_ai import ModelRetry, RunContext
 
@@ -21,7 +22,7 @@ from app.assistant.deps import Deps
 from app.domain.policy import check_flight, check_hotel
 from app.services import airports
 from app.services.airports import UnknownLocation
-from app.services.booking import BookingError
+from app.services.booking import BookingError, ProposeOutcome
 
 
 def _unknown(error: UnknownLocation) -> ModelRetry:
@@ -94,20 +95,67 @@ async def propose_trip(
         hotel_offer_id: Id of the hotel offer, from search_hotels.
         business_reason: The user's own words on why an out-of-policy offer is needed. Only when asked for.
     """
-    booking = ctx.deps.booking
     try:
-        outcome = booking.propose_trip(
+        outcome = ctx.deps.booking.propose_trip(
             ctx.deps.user_id, flight_offer_id, return_flight_offer_id, hotel_offer_id, business_reason
         )
     except BookingError as error:
         raise ModelRetry(str(error)) from error
+    return _proposed(ctx, outcome, "propose_trip")
+
+
+async def propose_flight_change(
+    ctx: RunContext[Deps],
+    trip_id: int,
+    leg: Literal["outbound", "return"],
+    new_flight_offer_id: str,
+    business_reason: str | None = None,
+) -> dict:
+    """Propose replacing one flight of a booked trip. This does not change anything until the user confirms.
+
+    Search flights first (search_flights) for the new day on the same route as
+    the flight being replaced, then use the new offer id exactly as it appears in
+    the results. Returns the same statuses as propose_trip: "proposed",
+    "needs_reason" or "blocked".
+
+    Args:
+        trip_id: Id of the trip, from the current state or get_my_trips.
+        leg: Which flight of the trip to replace: "outbound" or "return".
+        new_flight_offer_id: Id of the new flight offer, from search_flights.
+        business_reason: The user's own words on why an out-of-policy flight is needed. Only when asked for.
+    """
+    try:
+        outcome = ctx.deps.booking.propose_flight_change(ctx.deps.user_id, trip_id, leg, new_flight_offer_id, business_reason)
+    except BookingError as error:
+        raise ModelRetry(str(error)) from error
+    return _proposed(ctx, outcome, "propose_flight_change")
+
+
+async def propose_trip_cancellation(ctx: RunContext[Deps], trip_id: int) -> dict:
+    """Propose cancelling a booked trip. This does not cancel anything until the user confirms.
+
+    It cancels the whole trip (all its flights and its hotel); it cannot cancel
+    a single item. Returns status "proposed" with the proposal.
+
+    Args:
+        trip_id: Id of the trip, from the current state or get_my_trips.
+    """
+    try:
+        outcome = ctx.deps.booking.propose_trip_cancellation(ctx.deps.user_id, trip_id)
+    except BookingError as error:
+        raise ModelRetry(str(error)) from error
+    return _proposed(ctx, outcome, "propose_trip_cancellation")
+
+
+def _proposed(ctx: RunContext[Deps], outcome: ProposeOutcome, tool_name: str) -> dict:
+    """What a propose tool returns: the proposal's card, or why there is none and what to do next."""
     if outcome.status == "proposed":
-        return {"status": "proposed", "proposal": booking.card(ctx.deps.user_id, outcome.proposal.id)}
+        return {"status": "proposed", "proposal": ctx.deps.booking.card(ctx.deps.user_id, outcome.proposal.id)}
     violations = [{"rule": v.rule, "message": v.message} for v in outcome.violations]
     if outcome.status == "needs_reason":
         return {
             "status": "needs_reason", "violations": violations,
-            "next": "Ask the user for a business reason, then call propose_trip again with business_reason.",
+            "next": f"Ask the user for a business reason, then call {tool_name} again with business_reason.",
         }
     return {
         "status": "blocked", "violations": violations,
@@ -118,8 +166,8 @@ async def propose_trip(
 async def get_my_trips(ctx: RunContext[Deps]) -> list[dict]:
     """The user's booked trips, newest first. Empty when they have none.
 
-    Each trip has its status ("booked", or "sent_for_review" when it waits for
-    manager review), confirmation_code, total_cents and currency, and the booked
+    Each trip has its id, its status ("booked"; "sent_for_review" when it waits
+    for manager review; "cancelled"), confirmation_code, total_cents and currency, and the booked
     outbound, return_flight and hotel offers (null when not part of the trip).
     """
     return ctx.deps.booking.trips(ctx.deps.user_id)

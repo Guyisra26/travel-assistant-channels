@@ -15,7 +15,9 @@ OK = PolicyResult(level="ok")
 
 
 def euros(cents: int) -> str:
-    """€600 for a whole amount, €600.01 otherwise."""
+    """€600 for a whole amount, €600.01 otherwise; -€40 for a refund."""
+    if cents < 0:
+        return f"-{euros(-cents)}"
     return f"€{cents // 100}" if cents % 100 == 0 else f"€{cents // 100}.{cents % 100:02d}"
 
 

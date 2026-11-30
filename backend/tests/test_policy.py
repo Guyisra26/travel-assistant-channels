@@ -3,7 +3,7 @@ from datetime import date, datetime
 import pytest
 
 from app.domain.models import FlightOffer, HotelOffer, PolicyResult
-from app.domain.policy import FLIGHT_PRICE_CAP_CENTS, HOTEL_NIGHTLY_CAP_CENTS, check_flight, check_hotel
+from app.domain.policy import FLIGHT_PRICE_CAP_CENTS, HOTEL_NIGHTLY_CAP_CENTS, check_flight, check_hotel, euros
 
 
 def flight(price_cents: int = 30_000, cabin: str = "economy") -> FlightOffer:
@@ -65,3 +65,8 @@ def test_a_hotel_above_the_nightly_cap_is_a_soft_violation_naming_both_numbers()
     result = check_hotel(hotel(24_500))
     assert (result.level, result.rule) == ("soft", "hotel_nightly_cap")
     assert result.message == "Hotels are capped at €200 a night; this one is €245 a night."
+
+
+@pytest.mark.parametrize(("cents", "shown"), [(60_000, "€600"), (60_001, "€600.01"), (0, "€0"), (-4_000, "-€40"), (-4_050, "-€40.50")])
+def test_euros(cents, shown):
+    assert euros(cents) == shown

@@ -41,13 +41,17 @@ CREATE TABLE IF NOT EXISTS offers_seen (
     PRIMARY KEY (user_id, offer_id)
 );
 
--- What the model proposed; only the user's confirm turns it into a trip.
+-- What the model proposed; only the user's confirm applies it: a new trip, a
+-- flight change on a trip, or a trip's cancellation.
 -- Times are UTC ISO strings of one fixed format, so they compare as text.
 -- "Expired" is not a status: it is a pending row past expires_at.
+-- trip_id: for a change or a cancellation, the trip it acts on (set when proposed);
+-- for a new trip, the trip it booked (set at confirm).
+-- change_json: for a flight change only, {"leg": "outbound"|"return", "previous": <the replaced flight offer>}.
 CREATE TABLE IF NOT EXISTS proposals (
     id              TEXT    PRIMARY KEY,
     user_id         TEXT    NOT NULL,
-    kind            TEXT    NOT NULL CHECK (kind IN ('trip')),
+    kind            TEXT    NOT NULL CHECK (kind IN ('trip', 'flight_change', 'trip_cancellation')),
     status          TEXT    NOT NULL CHECK (status IN ('pending', 'confirmed', 'cancelled')),
     plan_json       TEXT    NOT NULL,
     total_cents     INTEGER NOT NULL,
@@ -58,7 +62,8 @@ CREATE TABLE IF NOT EXISTS proposals (
     created_at      TEXT    NOT NULL,
     expires_at      TEXT    NOT NULL,
     decided_at      TEXT,
-    trip_id         INTEGER REFERENCES trips (id)
+    trip_id         INTEGER REFERENCES trips (id),
+    change_json     TEXT
 );
 
 CREATE INDEX IF NOT EXISTS proposals_by_user ON proposals (user_id, status);
@@ -66,7 +71,7 @@ CREATE INDEX IF NOT EXISTS proposals_by_user ON proposals (user_id, status);
 CREATE TABLE IF NOT EXISTS trips (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id           TEXT    NOT NULL,
-    status            TEXT    NOT NULL CHECK (status IN ('booked', 'sent_for_review')),
+    status            TEXT    NOT NULL CHECK (status IN ('booked', 'sent_for_review', 'cancelled')),
     plan_json         TEXT    NOT NULL,
     total_cents       INTEGER NOT NULL,
     currency          TEXT    NOT NULL,

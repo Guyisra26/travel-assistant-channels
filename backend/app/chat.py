@@ -5,7 +5,7 @@ conversation key ("terminal:<user>") and print the reply. The history is in the
 database, so quitting and starting again continues the same conversation.
 
 Commands:  new  = start a new conversation (the model forgets)    exit = quit
-           confirm / cancel = book or drop your newest pending proposal (no model involved)
+           confirm / cancel = apply or drop your newest pending proposal (no model involved)
 """
 
 import argparse
@@ -35,7 +35,17 @@ def print_event(event: ToolCalled | CardReady) -> None:
         return
     card = event.card
     if card["kind"] == "trip_proposal":
-        print(f"      [proposal] total {euros(card['total_cents'])}, policy {card['policy']['level']}: type confirm to book")
+        kind, policy = card.get("proposal_kind", "trip"), card["policy"]["level"]
+        if kind == "flight_change":
+            difference = card["difference_cents"]
+            print(
+                f"      [proposal] change the {card['changed_leg']} flight, new total {euros(card['total_cents'])} "
+                f"(fare difference {'+' if difference > 0 else ''}{euros(difference)}), policy {policy}: type confirm to change"
+            )
+        elif kind == "trip_cancellation":
+            print(f"      [proposal] cancel trip {card['confirmation_code']}, refund {euros(card['total_cents'])}: type confirm to cancel")
+        else:
+            print(f"      [proposal] total {euros(card['total_cents'])}, policy {policy}: type confirm to book")
     elif card["kind"] == "trips":
         trips = "; ".join(
             f"{t['confirmation_code']} {t['status'].replace('_', ' ')} {money(t['total_cents'], t['currency'])}" for t in card["trips"]

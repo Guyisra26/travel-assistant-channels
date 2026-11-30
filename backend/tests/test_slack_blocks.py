@@ -6,7 +6,7 @@ import pytest
 from app.assistant.cards import card_for
 from app.channels.slack_blocks import MARKDOWN_LIMIT, blocks_for_reply, money
 from app.domain.policy import check_flight, check_hotel
-from app.services.booking import SIMULATED, Booking
+from app.services.booking import SIMULATED, SIMULATED_BY_KIND, Booking
 from app.services.catalog import Catalog
 from app.services.providers.fallback import FallbackProvider
 from app.storage.bookings import Bookings
@@ -96,7 +96,8 @@ def test_long_text_is_cut_to_slacks_markdown_limit():
 @pytest.mark.parametrize(
     ("cents", "currency", "shown"),
     [(29600, "EUR", "€296"), (29650, "EUR", "€296.50"), (29605, "EUR", "€296.05"), (0, "EUR", "€0"),
-     (29650, "USD", "296.50 USD"), (29600, "USD", "296 USD")],
+     (29650, "USD", "296.50 USD"), (29600, "USD", "296 USD"), (-4000, "EUR", "-€40"), (-4050, "EUR", "-€40.50"),
+     (-4050, "USD", "-40.50 USD")],
 )
 def test_money(cents, currency, shown):
     assert money(cents, currency) == shown
@@ -183,6 +184,46 @@ def test_a_decided_proposal_has_no_buttons_and_says_what_happened(status, line):
     assert actions_blocks(blocks) == []
     assert line in rendered(blocks)
     assert "Waiting for your confirmation" not in rendered(blocks)
+
+
+def change_and_cancellation_cards() -> tuple[dict, dict, Booking]:
+    """For one booked trip (two flights' worth: the outbound only), a change of its flight and a cancellation, as built by the service."""
+    booking, flights, _ = booking_with_offers()
+    old, new = flights[0], flights[1]
+    trip = booking.confirm(KEY, booking.propose_trip(KEY, flight_offer_id=old.id).proposal.id).trip
+    change = booking.propose_flight_change(KEY, trip.id, "outbound", new.id).proposal.id
+    cancellation = booking.propose_trip_cancellation(KEY, trip.id).proposal.id
+    return booking.card(KEY, change), booking.card(KEY, cancellation), booking
+
+
+def test_a_flight_change_shows_the_new_flight_what_it_replaces_and_the_fare_difference():
+    card, _, _ = change_and_cancellation_cards()
+    blocks = blocks_for_reply("x", [card])
+    [actions] = actions_blocks(blocks)
+    assert [e["text"]["text"] for e in actions["elements"]] == ["Confirm change", "Cancel"]
+    shown = rendered(blocks)
+    new, old = card["outbound"], card["previous_flight"]
+    assert f"Change trip {card['confirmation_code']}" in shown
+    assert f"{new['airline']} {new['flight_number']}" in shown and f"was: {old['airline']} {old['flight_number']}" in shown
+    assert f"Fare difference *{money(card['difference_cents'], 'EUR')}*" in shown and card["difference_cents"] < 0
+    assert f"New total *{money(card['total_cents'], 'EUR')}*" in shown
+    assert SIMULATED_BY_KIND["flight_change"] in shown
+
+
+def test_a_cancellation_shows_the_trip_and_its_refund_and_once_confirmed_no_buttons():
+    _, card, booking = change_and_cancellation_cards()
+    blocks = blocks_for_reply("x", [card])
+    [actions] = actions_blocks(blocks)
+    assert [e["text"]["text"] for e in actions["elements"]] == ["Confirm cancellation", "Keep trip"]
+    shown = rendered(blocks)
+    assert f"Cancel trip {card['confirmation_code']}" in shown and f"Refund *{money(card['total_cents'], 'EUR')}*" in shown
+    assert SIMULATED_BY_KIND["trip_cancellation"] in shown
+    booking.confirm(KEY, card["proposal_id"])
+    confirmed = blocks_for_reply("x", [booking.card(KEY, card["proposal_id"])])
+    assert actions_blocks(confirmed) == []
+    assert f"Trip cancelled. Confirmation {card['confirmation_code']}." in rendered(confirmed)
+    trips = blocks_for_reply("x", [card_for("get_my_trips", booking.trips(KEY))])
+    assert "Cancelled" in trips[1]["text"]["text"]
 
 
 def test_proposal_values_cannot_inject_slack_markup():

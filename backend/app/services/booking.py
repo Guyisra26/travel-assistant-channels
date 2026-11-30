@@ -2,9 +2,12 @@
 
 - propose_trip: snapshots offers this user was shown, applies the policy, and
   saves a pending proposal. It books nothing.
+- propose_flight_change / propose_trip_cancellation: the same, for one of the
+  user's trips. They change and cancel nothing.
 - confirm: the user's click. One transaction turns a pending, unexpired
-  proposal into a trip and its expenses, from the stored snapshot. A second
-  confirm (even a concurrent one) finds it no longer pending and books nothing.
+  proposal into a trip and its expenses (or applies the change or the
+  cancellation to its trip), from the stored snapshot. A second confirm (even a
+  concurrent one) finds it no longer pending and does nothing.
 
 Every call takes the user id from the channel, so a user only ever reaches
 their own offers, proposals and trips. Nothing here is real: a "booking" is a
@@ -17,10 +20,10 @@ import sqlite3
 import string
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from typing import Literal
 
-from app.domain.models import Expense, FlightOffer, HotelOffer, PolicyResult, Proposal, Trip, TripPlan
+from app.domain.models import Expense, FlightChange, FlightOffer, HotelOffer, PolicyResult, Proposal, Trip, TripPlan
 from app.domain.policy import check_flight, check_hotel, euros
 from app.storage.bookings import Bookings
 
@@ -28,8 +31,16 @@ PROPOSAL_TTL = timedelta(minutes=30)
 
 NOT_FOUND = "There is no such proposal."
 SIMULATED = "This is a simulated booking; nothing was purchased."
+# What each kind of proposal did not really do: said with its outcome and on its card.
+SIMULATED_BY_KIND = {
+    "trip": SIMULATED,
+    "flight_change": "This is a simulated change; nothing was purchased or changed with an airline.",
+    "trip_cancellation": "This is a simulated cancellation; no money was refunded.",
+}
 CANCELLED = "Proposal cancelled."
-_TRIP_STATUS = {"booked": "booked", "sent_for_review": "sent for manager review"}
+_TRIP_STATUS = {"booked": "booked", "sent_for_review": "sent for manager review", "cancelled": "cancelled"}
+_LEG_FIELD = {"outbound": "outbound", "return": "return_flight"}
+_NOUN = {"trip": "proposal", "flight_change": "flight change", "trip_cancellation": "cancellation"}
 
 
 class BookingError(Exception):
@@ -66,9 +77,15 @@ def _iso(moment: datetime) -> str:
     return moment.astimezone(UTC).isoformat(timespec="microseconds")
 
 
+def _utc(moment: datetime) -> datetime:
+    # shortcut: offer times are the airport's local time with no zone, read here as UTC (a few hours off); use the zone once offers carry one.
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
 def _proposal(row: sqlite3.Row) -> Proposal:
+    change = json.loads(row["change_json"]) if row["change_json"] else None
     return Proposal.model_validate(
-        {**dict(row), "plan": json.loads(row["plan_json"]), "violations": json.loads(row["violations_json"])}
+        {**dict(row), "plan": json.loads(row["plan_json"]), "violations": json.loads(row["violations_json"]), "change": change}
     )
 
 
@@ -96,6 +113,46 @@ def _describe(plan: TripPlan) -> str:
     if hotel := plan.hotel:
         parts.append(f"hotel {hotel.name} {hotel.check_in} to {hotel.check_out}")
     return "; ".join(parts)
+
+
+def _starts(plan: TripPlan) -> datetime:
+    """When the trip begins: its first flight's departure or, with no flight, the start of the hotel's check-in day."""
+    departures = [_utc(f.depart_at) for f in (plan.outbound, plan.return_flight) if f]
+    return min(departures) if departures else datetime.combine(plan.hotel.check_in, time(), UTC)
+
+
+def _difference(proposal: Proposal) -> int | None:
+    """What confirming adds to the trip's cost (negative: a refund). None for a new trip."""
+    if proposal.kind == "flight_change":
+        return getattr(proposal.plan, _LEG_FIELD[proposal.change.leg]).price_cents - proposal.change.previous.price_cents
+    if proposal.kind == "trip_cancellation":
+        return -proposal.total_cents
+    return None
+
+
+def _signed(cents: int) -> str:
+    return f"+{euros(cents)}" if cents > 0 else euros(cents)
+
+
+def _done(proposal: Proposal, trip: Trip) -> str:
+    """The sentence for the user once a proposal is confirmed."""
+    simulated = SIMULATED_BY_KIND[proposal.kind]
+    if proposal.kind == "trip_cancellation":
+        return f"Trip cancelled. Refund {euros(trip.total_cents)}. {simulated}"
+    if proposal.kind == "flight_change":
+        first = "Flight change sent for manager review." if proposal.requires_review else "Flight changed."
+        return f"{first} New total {euros(trip.total_cents)} (fare difference {_signed(_difference(proposal))}). {simulated}"
+    first = "Booked." if trip.status == "booked" else "Sent for manager review."
+    return f"{first} Confirmation {trip.confirmation_code}. Total {euros(trip.total_cents)}. {simulated}"
+
+
+def _pending_line(proposal: Proposal) -> str:
+    """What a pending proposal would do, for the model."""
+    if proposal.kind == "flight_change":
+        return f"a flight change on trip {proposal.trip_id}, new total {euros(proposal.total_cents)}"
+    if proposal.kind == "trip_cancellation":
+        return f"a cancellation of trip {proposal.trip_id}, refund {euros(proposal.total_cents)}"
+    return f"a new trip, total {euros(proposal.total_cents)}"
 
 
 def _confirmation_code() -> str:
@@ -135,62 +192,93 @@ class Booking:
 
         results = [check_flight(f) for f in (plan.outbound, plan.return_flight) if f]
         results += [check_hotel(plan.hotel)] if plan.hotel else []
-        violations = [r for r in results if r.level != "ok"]
-        if any(v.level == "hard" for v in violations):
-            return ProposeOutcome("blocked", violations)
-        reason = (business_reason or "").strip() or None
-        if violations and reason is None:
-            return ProposeOutcome("needs_reason", violations)
+        total = sum(o.price_cents if isinstance(o, FlightOffer) else o.total_cents for o in offers)
+        return self._propose(user_id, "trip", plan, total, currencies[0], results, business_reason)
 
-        now = self._now()
-        proposal = Proposal(
-            id=secrets.token_urlsafe(16), user_id=user_id, kind="trip", status="pending", plan=plan,
-            total_cents=sum(o.price_cents if isinstance(o, FlightOffer) else o.total_cents for o in offers),
-            currency=currencies[0], requires_review=bool(violations),
-            business_reason=reason if violations else None, violations=violations,
-            created_at=now, expires_at=now + PROPOSAL_TTL, decided_at=None, trip_id=None,
+    def propose_flight_change(
+        self,
+        user_id: str,
+        trip_id: int,
+        leg: Literal["outbound", "return"],
+        new_flight_offer_id: str,
+        business_reason: str | None = None,
+    ) -> ProposeOutcome:
+        """Check the new flight fits the trip's leg and the policy, and save a pending change. Changes nothing."""
+        trip = self._active_trip(user_id, trip_id)
+        old = getattr(trip.plan, _LEG_FIELD[leg])
+        if old is None:
+            raise BookingError(f"Trip {trip_id} has no {leg} flight. Ask the user which flight of the trip to change.")
+        if _utc(old.depart_at) <= self._now():
+            raise BookingError(f"The {leg} flight of trip {trip_id} already departed, so it cannot be changed. Tell the user.")
+        new = self._seen(user_id, new_flight_offer_id, FlightOffer)
+        if (new.origin, new.destination) != (old.origin, old.destination):
+            raise BookingError(
+                f"The new flight is {new.origin}-{new.destination}, but the {leg} flight of trip {trip_id} is "
+                f"{old.origin}-{old.destination}. Search flights on the same route and use an id from the results."
+            )
+        if new.currency != trip.currency:
+            raise BookingError(f"The new flight is in {new.currency}, but trip {trip_id} is in {trip.currency}. Search again and pick a flight in {trip.currency}.")
+        return self._propose(
+            user_id, "flight_change", trip.plan.model_copy(update={_LEG_FIELD[leg]: new}),
+            trip.total_cents - old.price_cents + new.price_cents, trip.currency, [check_flight(new)], business_reason,
+            trip_id=trip.id, change=FlightChange(leg=leg, previous=old),
         )
-        self._store.add_proposal({
-            **proposal.model_dump(include={"id", "user_id", "kind", "status", "total_cents", "currency", "business_reason"}),
-            "plan_json": plan.model_dump_json(),
-            "requires_review": int(proposal.requires_review),
-            "violations_json": json.dumps([v.model_dump() for v in violations]),
-            "created_at": _iso(proposal.created_at),
-            "expires_at": _iso(proposal.expires_at),
-        })
-        return ProposeOutcome("proposed", violations, proposal)
+
+    def propose_trip_cancellation(self, user_id: str, trip_id: int) -> ProposeOutcome:
+        """Save a pending cancellation of the whole trip. Cancels nothing."""
+        trip = self._active_trip(user_id, trip_id)
+        if _starts(trip.plan) <= self._now():
+            raise BookingError(f"Trip {trip_id} already started, so it cannot be cancelled. Tell the user.")
+        return self._propose(user_id, "trip_cancellation", trip.plan, trip.total_cents, trip.currency, [], None, trip_id=trip.id)
 
     def confirm(self, user_id: str, proposal_id: str) -> ConfirmOutcome:
-        """Book the proposal's snapshot, once. Never calls a model or a provider."""
+        """Apply the proposal's snapshot, once. Never calls a model or a provider."""
         row = self._store.proposal(user_id, proposal_id)
         if row is None:
             return ConfirmOutcome("not_found", NOT_FOUND)
         proposal = _proposal(row)
-        trip_id = self._store.confirm(
-            user_id, proposal_id, now=_iso(self._now()),
-            trip={
-                "status": "sent_for_review" if proposal.requires_review else "booked",
-                "plan_json": row["plan_json"],  # the snapshot, as stored
-                "total_cents": proposal.total_cents,
-                "currency": proposal.currency,
-                "confirmation_code": _confirmation_code(),
-            },
-            expenses=[
-                {"description": description, "amount_cents": amount, "currency": proposal.currency}
-                for description, amount in _items(proposal.plan)
-            ],
-        )
+        now = _iso(self._now())
+        if proposal.kind == "trip":
+            trip_id = self._store.confirm(
+                user_id, proposal_id, now=now,
+                trip={
+                    "status": "sent_for_review" if proposal.requires_review else "booked",
+                    "plan_json": row["plan_json"],  # the snapshot, as stored
+                    "total_cents": proposal.total_cents,
+                    "currency": proposal.currency,
+                    "confirmation_code": _confirmation_code(),
+                },
+                expenses=[
+                    {"description": description, "amount_cents": amount, "currency": proposal.currency}
+                    for description, amount in _items(proposal.plan)
+                ],
+            )
+        else:
+            # Read before the transaction: had the trip changed since, this proposal would no longer be pending.
+            trip = _trip(self._store.trip(user_id, proposal.trip_id))
+            difference = _difference(proposal)
+            if proposal.kind == "trip_cancellation":
+                status, description = "cancelled", "Refund: trip cancelled"
+            else:
+                previous = proposal.change.previous
+                status = "sent_for_review" if proposal.requires_review else trip.status
+                description = f"Flight change {previous.origin}-{previous.destination}: fare difference"
+            applied = self._store.apply(
+                user_id, proposal_id, now, trip.id,
+                trip={"status": status, "plan_json": row["plan_json"], "total_cents": proposal.total_cents},
+                expense={"description": description, "amount_cents": difference, "currency": proposal.currency} if difference else None,
+            )
+            trip_id = trip.id if applied else None
         if trip_id is not None:
             trip = _trip(self._store.trip(user_id, trip_id))
-            first = "Booked." if trip.status == "booked" else "Sent for manager review."
-            return ConfirmOutcome(
-                "confirmed", f"{first} Confirmation {trip.confirmation_code}. Total {euros(trip.total_cents)}. {SIMULATED}", trip
-            )
+            return ConfirmOutcome("confirmed", _done(proposal, trip), trip)
         # Nothing was confirmed: see what happened to it first (another confirm, a cancel, or the clock).
         proposal = _proposal(self._store.proposal(user_id, proposal_id))
         if proposal.status == "confirmed":
             trip = _trip(self._store.trip(user_id, proposal.trip_id))
-            return ConfirmOutcome("already_confirmed", f"This proposal is already confirmed (confirmation {trip.confirmation_code}).", trip)
+            return ConfirmOutcome(
+                "already_confirmed", f"This {_NOUN[proposal.kind]} is already confirmed (confirmation {trip.confirmation_code}).", trip
+            )
         if proposal.status == "cancelled":
             return ConfirmOutcome("not_pending", "This proposal was cancelled, so it cannot be confirmed. Ask for a new one.", state="cancelled")
         return ConfirmOutcome("not_pending", "This proposal expired, so it cannot be confirmed. Ask for a new one.", state="expired")
@@ -233,6 +321,11 @@ class Booking:
             "expires_at": proposal.expires_at.isoformat(),
             "confirmation_code": trip.confirmation_code if trip else None,
             "simulated": True,
+            "proposal_kind": proposal.kind,
+            "trip_id": proposal.trip_id,
+            "difference_cents": _difference(proposal),
+            "changed_leg": proposal.change.leg if proposal.change else None,
+            "previous_flight": proposal.change.previous.model_dump(mode="json") if proposal.change else None,
         }
 
     def state_for(self, user_id: str) -> str:
@@ -249,9 +342,9 @@ class Booking:
                 for t in trips
             ]
         if pending:
-            lines.append("Pending proposals (not booked until the user confirms):")
+            lines.append("Pending proposals (nothing is booked, changed or cancelled until the user confirms):")
             lines += [
-                f"- Proposal {p.id}: total {euros(p.total_cents)}, expires {p.expires_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC."
+                f"- Proposal {p.id}: {_pending_line(p)}, expires {p.expires_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC."
                 for p in pending
             ]
         return "\n".join(lines)
@@ -281,6 +374,54 @@ class Booking:
         """The id of this user's newest proposal still pending in the table, or None."""
         rows = self._store.pending_proposals(user_id)
         return rows[0]["id"] if rows else None
+
+    def _active_trip(self, user_id: str, trip_id: int) -> Trip:
+        """This user's trip, not cancelled. Another user's trip id is exactly like one that does not exist."""
+        row = self._store.trip(user_id, trip_id)
+        if row is None:
+            raise BookingError(f"There is no trip {trip_id}. Use a trip id from the current state or from get_my_trips.")
+        trip = _trip(row)
+        if trip.status == "cancelled":
+            raise BookingError(f"Trip {trip_id} is cancelled, so it cannot be changed or cancelled again. Tell the user.")
+        return trip
+
+    def _propose(
+        self,
+        user_id: str,
+        kind: Literal["trip", "flight_change", "trip_cancellation"],
+        plan: TripPlan,
+        total_cents: int,
+        currency: str,
+        results: list[PolicyResult],
+        business_reason: str | None,
+        trip_id: int | None = None,
+        change: FlightChange | None = None,
+    ) -> ProposeOutcome:
+        """Apply the policy results, then save a pending proposal. A hard violation, or a soft one without a reason, saves nothing."""
+        violations = [r for r in results if r.level != "ok"]
+        if any(v.level == "hard" for v in violations):
+            return ProposeOutcome("blocked", violations)
+        reason = (business_reason or "").strip() or None
+        if violations and reason is None:
+            return ProposeOutcome("needs_reason", violations)
+
+        now = self._now()
+        proposal = Proposal(
+            id=secrets.token_urlsafe(16), user_id=user_id, kind=kind, status="pending", plan=plan,
+            total_cents=total_cents, currency=currency, requires_review=bool(violations),
+            business_reason=reason if violations else None, violations=violations,
+            created_at=now, expires_at=now + PROPOSAL_TTL, decided_at=None, trip_id=trip_id, change=change,
+        )
+        self._store.add_proposal({
+            **proposal.model_dump(include={"id", "user_id", "kind", "status", "total_cents", "currency", "business_reason", "trip_id"}),
+            "plan_json": plan.model_dump_json(),
+            "requires_review": int(proposal.requires_review),
+            "violations_json": json.dumps([v.model_dump() for v in violations]),
+            "created_at": _iso(proposal.created_at),
+            "expires_at": _iso(proposal.expires_at),
+            "change_json": change.model_dump_json() if change else None,
+        })
+        return ProposeOutcome("proposed", violations, proposal)
 
     def _seen(
         self, user_id: str, offer_id: str | None, offer_type: type[FlightOffer] | type[HotelOffer]

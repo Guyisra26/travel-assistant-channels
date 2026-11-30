@@ -5,7 +5,8 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
-from app.domain.models import FlightOffer, HotelOffer
+from app.assistant.cards import refresh
+from app.domain.models import FlightChange, FlightOffer, HotelOffer, Trip
 from app.services.booking import PROPOSAL_TTL, Booking, BookingError
 from app.services.catalog import Catalog
 from app.storage.bookings import Bookings
@@ -50,7 +51,10 @@ PRICEY = flight("FL-PRICEY", 74_200)
 BUSINESS = flight("FL-BIZ", 30_000, cabin="business")
 PRICEY_HOTEL = hotel("HT-PRICEY", 24_500)
 USD_HOTEL = hotel("HT-USD", 4_000, currency="USD")
-ALL = [OUT, BACK, HOTEL, PRICEY, BUSINESS, PRICEY_HOTEL, USD_HOTEL]
+CHEAPER_OUT = flight("FL-OUT-2", 17_000, number="LY 305")
+ROME = flight("FL-ROME", 20_000, destination="FCO")
+USD_OUT = flight("FL-USD", 20_000, currency="USD")
+ALL = [OUT, BACK, HOTEL, PRICEY, BUSINESS, PRICEY_HOTEL, USD_HOTEL, CHEAPER_OUT, ROME, USD_OUT]
 
 
 @pytest.fixture
@@ -75,6 +79,10 @@ def propose_round_trip(booking: Booking, user: str = ALICE) -> str:
     outcome = booking.propose_trip(user, flight_offer_id=OUT.id, return_flight_offer_id=BACK.id, hotel_offer_id=HOTEL.id)
     assert outcome.status == "proposed"
     return outcome.proposal.id
+
+
+def book_round_trip(booking: Booking, user: str = ALICE) -> Trip:
+    return booking.confirm(user, propose_round_trip(booking, user)).trip
 
 
 # propose_trip
@@ -324,6 +332,11 @@ def test_the_card_of_a_pending_proposal(booking):
         "expires_at": (START + PROPOSAL_TTL).isoformat(),
         "confirmation_code": None,
         "simulated": True,
+        "proposal_kind": "trip",
+        "trip_id": None,
+        "difference_cents": None,
+        "changed_leg": None,
+        "previous_flight": None,
     }
 
 
@@ -431,3 +444,232 @@ def test_expenses_in_two_currencies_have_no_single_total(booking):
     mixed = booking.expenses(ALICE)
     assert [e["currency"] for e in mixed["expenses"]] == ["EUR", "USD"]
     assert (mixed["total_cents"], mixed["currency"]) == (0, None)
+
+
+# Change a flight of a booked trip
+
+
+def test_a_flight_change_is_only_proposed_then_confirm_applies_it_to_the_same_trip(booking, store):
+    trip = book_round_trip(booking)
+    outcome = booking.propose_flight_change(ALICE, trip.id, "outbound", CHEAPER_OUT.id)
+    assert outcome.status == "proposed"
+    proposal = outcome.proposal
+    assert (proposal.kind, proposal.trip_id, proposal.total_cents, proposal.requires_review) == ("flight_change", trip.id, 43_000, False)
+    assert proposal.plan == trip.plan.model_copy(update={"outbound": CHEAPER_OUT})
+    assert proposal.change == FlightChange(leg="outbound", previous=OUT)
+    # Proposing changes nothing.
+    assert store.trip(ALICE, trip.id)["total_cents"] == 47_000 and len(store.expenses(ALICE)) == 3
+    done = booking.confirm(ALICE, proposal.id)
+    assert done.status == "confirmed"
+    changed = done.trip
+    assert (changed.id, changed.status, changed.total_cents, changed.confirmation_code) == (trip.id, "booked", 43_000, trip.confirmation_code)
+    assert (changed.plan.outbound, changed.plan.return_flight, changed.plan.hotel) == (CHEAPER_OUT, BACK, HOTEL)
+    assert done.message == (
+        "Flight changed. New total €430 (fare difference -€40). "
+        "This is a simulated change; nothing was purchased or changed with an airline."
+    )
+    expenses = [(e["trip_id"], e["description"], e["amount_cents"]) for e in store.expenses(ALICE)]
+    assert expenses[3:] == [(trip.id, "Flight change TLV-BER: fare difference", -4_000)]
+    assert booking.expenses(ALICE)["total_cents"] == changed.total_cents
+    assert store.proposal(ALICE, proposal.id)["status"] == "confirmed"
+    assert [t["id"] for t in store.trips(ALICE)] == [trip.id]  # no new trip
+
+
+def test_a_change_at_the_same_fare_adds_no_expense(booking, store):
+    trip = book_round_trip(booking)
+    same_fare = flight("FL-OUT-3", 21_000, number="LY 307")
+    booking.remember_offers(ALICE, [same_fare])
+    done = booking.confirm(ALICE, booking.propose_flight_change(ALICE, trip.id, "outbound", same_fare.id).proposal.id)
+    assert "fare difference €0" in done.message
+    assert len(store.expenses(ALICE)) == 3
+
+
+def test_confirming_a_change_twice_applies_it_once(booking, store):
+    trip = book_round_trip(booking)
+    proposal_id = booking.propose_flight_change(ALICE, trip.id, "outbound", CHEAPER_OUT.id).proposal.id
+    first, second = booking.confirm(ALICE, proposal_id), booking.confirm(ALICE, proposal_id)
+    assert (first.status, second.status) == ("confirmed", "already_confirmed")
+    assert second.trip == first.trip
+    assert "flight change is already confirmed" in second.message
+    assert len(store.expenses(ALICE)) == 4
+
+
+def test_an_out_of_policy_new_flight_needs_a_reason_then_the_change_is_sent_for_review(booking, store):
+    trip = book_round_trip(booking)
+    asked = booking.propose_flight_change(ALICE, trip.id, "outbound", PRICEY.id)
+    assert (asked.status, [v.rule for v in asked.violations], asked.proposal) == ("needs_reason", ["flight_price_cap"], None)
+    assert store.pending_proposals(ALICE) == []
+    outcome = booking.propose_flight_change(ALICE, trip.id, "outbound", PRICEY.id, business_reason=" Only seat that day ")
+    assert (outcome.status, outcome.proposal.requires_review, outcome.proposal.business_reason) == ("proposed", True, "Only seat that day")
+    done = booking.confirm(ALICE, outcome.proposal.id)
+    assert done.trip.status == "sent_for_review"
+    assert done.message.startswith("Flight change sent for manager review. New total €1002 (fare difference +€532).")
+    assert booking.card(ALICE, outcome.proposal.id)["status"] == "sent_for_review"
+
+
+@pytest.mark.parametrize("reason", [None, "The CEO said so"])
+def test_a_business_class_new_flight_is_blocked_and_saves_nothing(booking, store, reason):
+    trip = book_round_trip(booking)
+    outcome = booking.propose_flight_change(ALICE, trip.id, "outbound", BUSINESS.id, business_reason=reason)
+    assert (outcome.status, [v.rule for v in outcome.violations], outcome.proposal) == ("blocked", ["economy_only"], None)
+    assert store.pending_proposals(ALICE) == []
+
+
+@pytest.mark.parametrize(
+    ("leg", "offer_id", "error"),
+    [
+        ("outbound", "FL-MADE-UP", "Search again and use an id from the results."),
+        ("outbound", HOTEL.id, "Search again and use an id from the results."),
+        ("outbound", ROME.id, "Search flights on the same route"),
+        ("return", CHEAPER_OUT.id, "Search flights on the same route"),
+        ("outbound", USD_OUT.id, "in EUR"),
+    ],
+    ids=["unknown offer", "hotel as flight", "other destination", "wrong direction", "other currency"],
+)
+def test_a_new_flight_that_does_not_fit_the_leg_is_an_error(booking, store, leg, offer_id, error):
+    trip = book_round_trip(booking)
+    with pytest.raises(BookingError, match=error):
+        booking.propose_flight_change(ALICE, trip.id, leg, offer_id)
+    assert store.pending_proposals(ALICE) == []
+
+
+def test_a_leg_the_trip_does_not_have_is_an_error(booking):
+    trip = booking.confirm(ALICE, booking.propose_trip(ALICE, hotel_offer_id=HOTEL.id).proposal.id).trip
+    with pytest.raises(BookingError, match=f"Trip {trip.id} has no outbound flight"):
+        booking.propose_flight_change(ALICE, trip.id, "outbound", CHEAPER_OUT.id)
+
+
+def test_a_flight_that_already_departed_cannot_be_changed(booking, clock):
+    trip = book_round_trip(booking)
+    clock.at = datetime(2026, 12, 7, 8, tzinfo=UTC)  # OUT departs now
+    with pytest.raises(BookingError, match="already departed"):
+        booking.propose_flight_change(ALICE, trip.id, "outbound", CHEAPER_OUT.id)
+    clock.at -= timedelta(microseconds=1)
+    assert booking.propose_flight_change(ALICE, trip.id, "outbound", CHEAPER_OUT.id).status == "proposed"
+
+
+def test_another_users_trip_id_is_exactly_like_an_unknown_one(booking):
+    booking.remember_offers(BOB, ALL)
+    bobs = book_round_trip(booking, BOB)
+    unknown = bobs.id + 1
+    for propose in (
+        lambda trip_id: booking.propose_flight_change(ALICE, trip_id, "outbound", CHEAPER_OUT.id),
+        lambda trip_id: booking.propose_trip_cancellation(ALICE, trip_id),
+    ):
+        with pytest.raises(BookingError) as theirs:
+            propose(bobs.id)
+        with pytest.raises(BookingError) as missing:
+            propose(unknown)
+        assert str(theirs.value) == str(missing.value).replace(str(unknown), str(bobs.id))
+        assert "get_my_trips" in str(theirs.value)
+    assert booking.state_for(ALICE) == ""
+
+
+# Cancel a booked trip
+
+
+def test_a_cancellation_is_only_proposed_then_confirm_cancels_the_trip_and_refunds_it(booking, store):
+    trip = book_round_trip(booking)
+    outcome = booking.propose_trip_cancellation(ALICE, trip.id)
+    proposal = outcome.proposal
+    assert outcome.status == "proposed"
+    assert (proposal.kind, proposal.trip_id, proposal.total_cents, proposal.plan) == ("trip_cancellation", trip.id, 47_000, trip.plan)
+    assert (proposal.violations, proposal.requires_review, proposal.change) == ([], False, None)
+    assert store.trip(ALICE, trip.id)["status"] == "booked"  # proposing cancels nothing
+    done = booking.confirm(ALICE, proposal.id)
+    assert (done.status, done.trip.id, done.trip.status) == ("confirmed", trip.id, "cancelled")
+    assert (done.trip.plan, done.trip.total_cents) == (trip.plan, 47_000)  # kept as the record
+    assert done.message == "Trip cancelled. Refund €470. This is a simulated cancellation; no money was refunded."
+    assert [(e["description"], e["amount_cents"]) for e in store.expenses(ALICE)][3:] == [("Refund: trip cancelled", -47_000)]
+    assert booking.expenses(ALICE)["total_cents"] == 0
+    assert [(t["id"], t["status"]) for t in booking.trips(ALICE)] == [(trip.id, "cancelled")]
+    again = booking.confirm(ALICE, proposal.id)
+    assert (again.status, again.trip) == ("already_confirmed", done.trip)
+    assert "cancellation is already confirmed" in again.message
+    assert len(store.expenses(ALICE)) == 4
+
+
+def test_a_cancelled_trip_cannot_be_cancelled_or_changed_again(booking):
+    trip = book_round_trip(booking)
+    booking.confirm(ALICE, booking.propose_trip_cancellation(ALICE, trip.id).proposal.id)
+    with pytest.raises(BookingError, match="is cancelled"):
+        booking.propose_trip_cancellation(ALICE, trip.id)
+    with pytest.raises(BookingError, match="is cancelled"):
+        booking.propose_flight_change(ALICE, trip.id, "outbound", CHEAPER_OUT.id)
+
+
+def test_a_trip_that_already_started_cannot_be_cancelled(booking, clock):
+    trip = book_round_trip(booking)
+    hotel_only = booking.confirm(ALICE, booking.propose_trip(ALICE, hotel_offer_id=HOTEL.id).proposal.id).trip
+    clock.at = datetime(2026, 12, 7, tzinfo=UTC)  # the hotel's check-in day starts; OUT departs at 08:00
+    assert booking.propose_trip_cancellation(ALICE, trip.id).status == "proposed"
+    with pytest.raises(BookingError, match="already started"):
+        booking.propose_trip_cancellation(ALICE, hotel_only.id)
+    clock.at = datetime(2026, 12, 7, 8, tzinfo=UTC)
+    with pytest.raises(BookingError, match="already started"):
+        booking.propose_trip_cancellation(ALICE, trip.id)
+
+
+@pytest.mark.parametrize("first", ["change", "cancellation"])
+def test_confirming_one_proposal_on_a_trip_makes_the_others_on_it_unconfirmable(booking, store, first):
+    trip = book_round_trip(booking)
+    proposals = {
+        "change": booking.propose_flight_change(ALICE, trip.id, "outbound", CHEAPER_OUT.id).proposal.id,
+        "cancellation": booking.propose_trip_cancellation(ALICE, trip.id).proposal.id,
+    }
+    new_trip = propose_round_trip(booking)  # not on this trip: untouched
+    [second] = set(proposals) - {first}
+    assert booking.confirm(ALICE, proposals[first]).status == "confirmed"
+    stale = booking.confirm(ALICE, proposals[second])
+    assert (stale.status, stale.state) == ("not_pending", "cancelled")
+    assert booking.card(ALICE, proposals[second])["status"] == "cancelled"
+    assert booking.card(ALICE, new_trip)["status"] == "pending"
+    assert len(store.expenses(ALICE)) == 4
+
+
+# The cards and the state of a change and a cancellation
+
+
+def test_the_card_of_a_flight_change_shows_the_plan_after_it_and_what_it_replaces(booking):
+    trip = book_round_trip(booking)
+    proposal_id = booking.propose_flight_change(ALICE, trip.id, "outbound", CHEAPER_OUT.id).proposal.id
+    card = booking.card(ALICE, proposal_id)
+    assert {k: card[k] for k in ("kind", "status", "proposal_kind", "trip_id", "difference_cents", "changed_leg", "previous_flight")} == {
+        "kind": "trip_proposal", "status": "pending", "proposal_kind": "flight_change", "trip_id": trip.id,
+        "difference_cents": -4_000, "changed_leg": "outbound", "previous_flight": OUT.model_dump(mode="json"),
+    }
+    assert (card["outbound"], card["return_flight"], card["hotel"]) == (
+        CHEAPER_OUT.model_dump(mode="json"), BACK.model_dump(mode="json"), HOTEL.model_dump(mode="json"),
+    )
+    assert (card["total_cents"], card["confirmation_code"]) == (43_000, trip.confirmation_code)
+    booking.confirm(ALICE, proposal_id)
+    assert refresh([card], booking, ALICE)[0]["status"] == "confirmed"
+
+
+def test_the_card_of_a_cancellation_shows_the_trip_and_its_refund(booking):
+    trip = book_round_trip(booking)
+    proposal_id = booking.propose_trip_cancellation(ALICE, trip.id).proposal.id
+    card = booking.card(ALICE, proposal_id)
+    assert {k: card[k] for k in ("proposal_kind", "trip_id", "difference_cents", "changed_leg", "previous_flight")} == {
+        "proposal_kind": "trip_cancellation", "trip_id": trip.id, "difference_cents": -47_000,
+        "changed_leg": None, "previous_flight": None,
+    }
+    assert (card["outbound"], card["hotel"], card["total_cents"]) == (OUT.model_dump(mode="json"), HOTEL.model_dump(mode="json"), 47_000)
+    assert card["policy"] == {"level": "ok", "violations": []}
+    booking.cancel(ALICE, proposal_id)
+    assert refresh([card], booking, ALICE)[0]["status"] == "cancelled"
+
+
+def test_state_for_says_what_each_pending_proposal_does_and_shows_a_cancelled_trip(booking):
+    trip = book_round_trip(booking)
+    new_trip = propose_round_trip(booking)
+    change = booking.propose_flight_change(ALICE, trip.id, "outbound", CHEAPER_OUT.id).proposal.id
+    cancellation = booking.propose_trip_cancellation(ALICE, trip.id).proposal.id
+    state = booking.state_for(ALICE)
+    assert f"- Proposal {new_trip}: a new trip, total €470," in state
+    assert f"- Proposal {change}: a flight change on trip {trip.id}, new total €430," in state
+    assert f"- Proposal {cancellation}: a cancellation of trip {trip.id}, refund €470," in state
+    booking.confirm(ALICE, cancellation)
+    state = booking.state_for(ALICE)
+    assert f"Trip {trip.id}:" in state and "Status: cancelled." in state
+    assert change not in state  # no longer pending
