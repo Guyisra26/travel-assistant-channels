@@ -16,6 +16,7 @@ export type FlightOffer = {
   price_cents: number;
   currency: string;
   source: Source;
+  duration_minutes?: number; // gate to gate; cards stored before the server sent it have none
 };
 
 export type HotelOffer = {
@@ -52,6 +53,8 @@ export type ProposalKind = 'trip' | 'flight_change' | 'trip_cancellation';
 export type TripProposal = {
   kind: 'trip_proposal';
   proposal_id: string;
+  title?: string; // "Tel Aviv to Berlin"; older cards have none
+  dates?: string; // "8–11 Dec 2026"
   proposal_kind?: ProposalKind;
   trip_id?: number | null;
   difference_cents?: number | null; // fare difference for a change (may be negative); minus the trip total for a cancellation
@@ -78,6 +81,8 @@ export type Trip = {
   total_cents: number;
   currency: string;
   created_at: string;
+  title?: string;
+  dates?: string;
   outbound: FlightOffer | null;
   return_flight: FlightOffer | null;
   hotel: HotelOffer | null;

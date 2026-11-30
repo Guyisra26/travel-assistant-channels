@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { CardView } from './cards';
+import { CardView, proposalChip, timeLeft, tripChip } from './cards';
 import type { Card } from './types';
 
-const render = (card: unknown) =>
-  renderToStaticMarkup(<CardView card={card as Card} onChoose={() => {}} onDecide={async () => null} disabled={false} />);
+const render = (card: unknown, choose: { answer?: string | null; live?: boolean } = {}) =>
+  renderToStaticMarkup(<CardView card={card as Card} {...choose} onChoose={() => {}} onDecide={async () => null} disabled={false} />);
 
 const expense = (id: number, currency: string) => ({ id, trip_id: 1, description: `Item ${id}`, amount_cents: 10000, currency, created_at: '2026-11-29T18:00:00+00:00' });
 
@@ -19,6 +19,38 @@ const proposal = (extra: object) => ({
 });
 
 describe('CardView', () => {
+  const picks = { kind: 'flight_picks', picks: [
+    { label: 'best_overall', reason: 'Lowest price.', offer: flight('f1', 'LY 2371', 28400) },
+    { label: 'cheapest', reason: 'Lowest price.', offer: flight('f2', 'LY 2373', 21000) },
+  ] };
+
+  it('groups the picks of one search under what was searched', () => {
+    const html = render(picks, { live: true });
+    expect(html).toContain('Flights from TLV to BER');
+    expect(html).toContain('Tue 8 Dec, 2 options');
+    expect(render({ kind: 'flight_picks', picks: [] })).toBe('');
+  });
+
+  it('offers Choose on every pick of the latest reply', () => {
+    expect(render(picks, { live: true }).match(/>Choose</g)).toHaveLength(2);
+  });
+
+  it('marks the chosen pick and drops the other Choose buttons', () => {
+    const html = render(picks, { live: false, answer: "I'll take EL AL LY 2373 on Tue 8 Dec." });
+    expect(html).toContain('Chosen');
+    expect(html).not.toContain('>Choose<');
+  });
+
+  it('has no Choose buttons in an older reply the user did not choose from', () => {
+    expect(render(picks, { live: false, answer: 'Something else' })).not.toContain('>Choose<');
+  });
+
+  it('says a proposal within policy is within policy, and when it expires as time left', () => {
+    const html = render(proposal({ expires_at: new Date(Date.now() + 29 * 60_000 + 5_000).toISOString() }));
+    expect(html).toContain('Within travel policy');
+    expect(html).toContain('Expires in 30 min');
+  });
+
   it('reads a stored proposal with no proposal_kind as a booking', () => {
     const html = render(proposal({}));
     expect(html).toContain('Trip proposal');
@@ -39,6 +71,18 @@ describe('CardView', () => {
     expect(html).toContain('€611');
     expect(html).toContain('Keep trip');
     expect(html).toContain('Confirm cancellation');
+  });
+
+  it('reads a confirmed proposal as a receipt: code once, the simulated note once', () => {
+    const html = render(proposal({ status: 'confirmed', confirmation_code: 'SIM-BER-4821' }));
+    expect(html.match(/SIM-BER-4821/g)).toHaveLength(1);
+    expect(html.match(/nothing was purchased/g)).toHaveLength(1);
+    expect(html).not.toContain('Confirm booking');
+  });
+
+  it('strikes the replaced flight through next to the new one', () => {
+    const html = render(proposal({ proposal_kind: 'flight_change', changed_leg: 'outbound', difference_cents: 4000, previous_flight: flight('f0', 'LY 2373', 26000) }));
+    expect(html).toMatch(/<del>EL AL LY 2373/);
   });
 
   it('shows an expired pending proposal as expired, with no buttons', () => {
@@ -63,5 +107,31 @@ describe('CardView', () => {
   it('shows no total when the expenses mix currencies', () => {
     const html = render({ kind: 'expenses', expenses: [expense(1, 'EUR'), expense(2, 'USD')], total_cents: 0, currency: null });
     expect(html).not.toContain('Total');
+  });
+});
+
+describe('proposalChip', () => {
+  it('says what the status means for each kind, green only when done', () => {
+    expect(proposalChip('trip', 'pending')).toEqual({ label: 'Proposed', tone: 'route' });
+    expect(proposalChip('trip', 'confirmed')).toEqual({ label: 'Booked', tone: 'success' });
+    expect(proposalChip('flight_change', 'confirmed')).toEqual({ label: 'Changed', tone: 'success' });
+    expect(proposalChip('trip_cancellation', 'confirmed')).toEqual({ label: 'Trip cancelled', tone: 'success' });
+    expect(proposalChip('trip', 'sent_for_review')).toEqual({ label: 'Sent for review', tone: 'caution' });
+    expect(proposalChip('trip', 'cancelled')).toEqual({ label: 'Cancelled', tone: 'muted' });
+    expect(proposalChip('trip_cancellation', 'cancelled')).toEqual({ label: 'Dropped', tone: 'muted' });
+    expect(proposalChip('flight_change', 'expired')).toEqual({ label: 'Expired', tone: 'muted' });
+  });
+
+  it('marks a cancelled trip red, not only grey', () => {
+    expect(tripChip('cancelled')).toEqual({ label: 'Cancelled', tone: 'danger' });
+    expect(tripChip('booked').tone).toBe('success');
+  });
+});
+
+describe('timeLeft', () => {
+  it('rounds up to whole minutes and switches to hours past an hour', () => {
+    expect([timeLeft(30_000), timeLeft(29 * 60_000), timeLeft(28 * 60_000 + 1), timeLeft(65 * 60_000), timeLeft(120 * 60_000)]).toEqual([
+      'in under a minute', 'in 29 min', 'in 29 min', 'in 1 h 5 min', 'in 2 h',
+    ]);
   });
 });

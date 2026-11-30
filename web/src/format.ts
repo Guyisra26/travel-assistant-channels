@@ -23,3 +23,13 @@ function utcDay(iso: string): number {
   const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
   return Date.UTC(y, m - 1, d);
 }
+
+/** "4h 25m" from 265, "5h" from 300. */
+export const formatDuration = (minutes: number) => {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return h === 0 ? `${m}m` : m === 0 ? `${h}h` : `${h}h ${m}m`;
+};
+
+/** "LY" from "LY 2371" or "LY2371": the airline code at the start of every flight number. */
+export const carrierCode = (flightNumber: string) => flightNumber.replace(/\s/g, '').slice(0, 2).toUpperCase();

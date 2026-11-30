@@ -2,12 +2,20 @@ import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import Markdown from 'react-markdown';
 import { decideProposal, fetchHistory, ReplyLost, startNewConversation, streamChat } from './api';
 import { CardView, type Decide } from './cards';
-import { chatReducer, initialState, retryText, type Message, type Run } from './chat';
+import { chatReducer, initialState, pickState, retryText, TOO_FAST, type Message, type Run } from './chat';
 
 const TOOL_LINES: Record<string, string> = {
   search_flights: 'Searching flights',
   search_hotels: 'Searching hotels',
+  propose_trip: 'Preparing the trip proposal',
+  propose_flight_change: 'Preparing the flight change',
+  propose_trip_cancellation: 'Preparing the cancellation',
+  get_my_trips: 'Looking up your trips',
+  get_my_expenses: 'Looking up your expenses',
 };
+
+// A turn usually ends within this many seconds; past it the progress line says so (the server gives up at 90).
+const SLOW_AFTER_S = 20;
 
 // How long to wait before each look at the history for a reply still being worked on (about a minute in all).
 const RECHECK_MS = [1000, 2000, 3000, 5000, 8000, 13000, 20000];
@@ -141,6 +149,7 @@ export default function App() {
           </p>
         ) : null}
 
+        {state.historyStatus === 'loading' && state.messages.length === 0 ? <HistoryLoading /> : null}
         {empty ? <EmptyState onPick={send} /> : null}
 
         <ol className="space-y-6" role="log" aria-label="Conversation">
@@ -148,6 +157,7 @@ export default function App() {
             <MessageView
               key={m.id}
               message={m}
+              {...pickState(state.messages, i)}
               busy={busy}
               onChoose={send}
               onDecide={decide}
@@ -183,9 +193,9 @@ function EmptyState({ onPick }: { onPick: (text: string) => void }) {
   );
 }
 
-type MessageProps = { message: Message; busy: boolean; onChoose: (text: string) => void; onDecide: Decide; onRetry: (() => void) | null };
+type MessageProps = { message: Message; answer?: string | null; live?: boolean; busy: boolean; onChoose: (text: string) => void; onDecide: Decide; onRetry: (() => void) | null };
 
-function MessageView({ message: m, busy, onChoose, onDecide, onRetry }: MessageProps) {
+export function MessageView({ message: m, answer = null, live = false, busy, onChoose, onDecide, onRetry }: MessageProps) {
   if (m.role === 'divider') {
     return (
       <li className="flex items-center gap-3 text-xs text-muted">
@@ -204,9 +214,10 @@ function MessageView({ message: m, busy, onChoose, onDecide, onRetry }: MessageP
     );
   }
   if (m.status === 'error') {
+    const wait = m.text === TOO_FAST; // not a failure: the user only has to wait
     return (
-      <li className="border-l-2 border-danger pl-3">
-        <p className="text-danger">{m.text}</p>
+      <li className={`border-l-2 pl-3 ${wait ? 'border-caution' : 'border-danger'}`}>
+        <p className={wait ? 'text-caution' : 'text-danger'}>{m.text}</p>
         {onRetry ? (
           <button type="button" onClick={onRetry} disabled={busy} className="mt-2 min-h-11 rounded-md border border-rule bg-white px-3 text-sm font-semibold hover:border-muted disabled:opacity-40">
             Try again
@@ -221,14 +232,14 @@ function MessageView({ message: m, busy, onChoose, onDecide, onRetry }: MessageP
         <Markdown>{m.text}</Markdown>
       </div>
       {m.cards.map((card, i) => (
-        <CardView key={i} card={card} onChoose={onChoose} onDecide={onDecide} disabled={busy} />
+        <CardView key={i} card={card} answer={answer} live={live} onChoose={onChoose} onDecide={onDecide} disabled={busy} />
       ))}
     </li>
   );
 }
 
 /** The turn in flight: one line naming the current step, then any cards that already arrived. */
-function RunView({ run }: { run: Run }) {
+export function RunView({ run }: { run: Run }) {
   const seconds = useElapsedSeconds(run.startedAt);
   return (
     <li className="space-y-3">
@@ -239,15 +250,26 @@ function RunView({ run }: { run: Run }) {
           {seconds} s
         </span>
       </p>
+      {seconds >= SLOW_AFTER_S ? <p className="text-xs text-muted">This is taking longer than usual. The reply will still come here.</p> : null}
       {run.cards.map((card, i) => (
-        <CardView key={i} card={card} onChoose={() => {}} onDecide={async () => null} disabled />
+        <CardView key={i} card={card} live={false} onChoose={() => {}} onDecide={async () => null} disabled />
       ))}
     </li>
   );
 }
 
+/** Shown until the first history page arrives, so an empty page does not read as an empty conversation. */
+export function HistoryLoading() {
+  return (
+    <p role="status" className="flex items-center gap-2 text-muted">
+      <span className="spinner" aria-hidden="true" />
+      Loading the conversation
+    </p>
+  );
+}
+
 /** The reply is being worked on by the server, but not through this page's stream. Never a resend. */
-function AwaitingView({ checking, onCheck }: { checking: boolean; onCheck: () => void }) {
+export function AwaitingView({ checking, onCheck }: { checking: boolean; onCheck: () => void }) {
   return checking ? (
     <li role="status" className="flex items-center gap-2 text-muted">
       <span className="spinner" aria-hidden="true" />

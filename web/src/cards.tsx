@@ -1,7 +1,7 @@
 // The cards a tool result becomes. Every value shown here comes from the card, never from the reply text.
-import { useEffect, useReducer, useState } from 'react';
-import type { Card, Expense, FlightOffer, HotelOffer, PickLabel, PickPolicy, ProposalKind, Source, Trip, TripProposal } from './types';
-import { clockTime, daysBetween, formatMoney, shortDate } from './format';
+import { useEffect, useReducer, useState, type ReactNode } from 'react';
+import type { Card, Expense, FlightOffer, HotelOffer, PickLabel, PickPolicy, ProposalKind, Trip, TripProposal } from './types';
+import { carrierCode, clockTime, daysBetween, formatDuration, formatMoney, shortDate } from './format';
 
 const LABELS: Record<PickLabel, string> = {
   best_overall: 'Best overall',
@@ -10,29 +10,71 @@ const LABELS: Record<PickLabel, string> = {
   alternative: 'Alternative',
 };
 
-type Choose = { onChoose: (text: string) => void; disabled: boolean };
+// One price scale for every card: the price that decides (a pick, a total, a refund) and the price of a line in a list.
+const HERO_PRICE = 'text-lg font-semibold tabular-nums';
+const ROW_PRICE = 'font-semibold tabular-nums';
+
+/**
+ * What the pick cards of one reply may do. `answer` is the user's next message: a Choose click sends a pick's
+ * sentence, so it names the chosen pick. Only the latest reply's picks are `live` (choosable).
+ */
+type Choose = { onChoose: (text: string) => void; disabled: boolean; answer?: string | null; live?: boolean };
 
 /** Confirm or cancel on the server. Resolves to a sentence to show when it did not go through, else null. */
 export type Decide = (proposalId: string, action: 'confirm' | 'cancel') => Promise<string | null>;
 
+// The sentences a Choose click sends. Slack sends the same ones, so keep them word for word.
+export const flightChoice = (f: FlightOffer) => `I'll take ${f.airline} ${f.flight_number} on ${shortDate(f.depart_at)}.`;
+export const hotelChoice = (h: HotelOffer) => `I'll take ${h.name}.`;
+
 export function CardView({ card, onDecide, ...choose }: { card: Card; onDecide: Decide } & Choose) {
   switch (card.kind) {
-    case 'flight_picks':
+    case 'flight_picks': {
+      const first = card.picks[0]?.offer;
+      if (!first) return null; // nothing found: the reply text says so
+      const oneDay = card.picks.every((p) => p.offer.depart_at.slice(0, 10) === first.depart_at.slice(0, 10));
+      const allSample = card.picks.every((p) => p.offer.source === 'fallback');
       return (
-        <ul className="picks space-y-3">
+        <PickGroup
+          title={`Flights from ${first.origin} to ${first.destination}`}
+          note={`${oneDay ? `${shortDate(first.depart_at)}, ` : ''}${options(card.picks.length)}`}
+          sample={allSample}
+        >
           {card.picks.map((p) => (
-            <FlightCard key={p.offer.id} {...p} {...choose} />
+            <FlightPick
+              key={p.offer.id}
+              {...p}
+              sample={!allSample && p.offer.source === 'fallback'}
+              showDate={!oneDay}
+              action={<PickAction text={flightChoice(p.offer)} name={`${p.offer.airline} ${p.offer.flight_number}`} sentences={card.picks.map((q) => flightChoice(q.offer))} {...choose} />}
+            />
           ))}
-        </ul>
+        </PickGroup>
       );
-    case 'hotel_picks':
+    }
+    case 'hotel_picks': {
+      const first = card.picks[0]?.offer;
+      if (!first) return null;
+      const sameStay = card.picks.every((p) => p.offer.check_in === first.check_in && p.offer.check_out === first.check_out);
+      const allSample = card.picks.every((p) => p.offer.source === 'fallback');
       return (
-        <ul className="picks space-y-3">
+        <PickGroup
+          title={`Hotels in ${first.city}`}
+          note={`${sameStay ? `${stay(first)}, ` : ''}${options(card.picks.length)}`}
+          sample={allSample}
+        >
           {card.picks.map((p) => (
-            <HotelCard key={p.offer.id} {...p} {...choose} />
+            <HotelPick
+              key={p.offer.id}
+              {...p}
+              sample={!allSample && p.offer.source === 'fallback'}
+              showDate={!sameStay}
+              action={<PickAction text={hotelChoice(p.offer)} name={p.offer.name} sentences={card.picks.map((q) => hotelChoice(q.offer))} {...choose} />}
+            />
           ))}
-        </ul>
+        </PickGroup>
       );
+    }
     case 'trip_proposal':
       return <ProposalCard proposal={card} onDecide={onDecide} disabled={choose.disabled} />;
     case 'trips':
@@ -44,33 +86,62 @@ export function CardView({ card, onDecide, ...choose }: { card: Card; onDecide: 
   }
 }
 
-/** The recommended pick gets a teal edge; the others stay neutral so the eye lands on it first. */
-function Shell({ featured, children }: { featured: boolean; children: React.ReactNode }) {
+/** The one frame every card kind uses: white, 1px rule, 8px radius. Content sets its own 16px sides. */
+function CardShell({ as: Tag = 'article', className = '', children }: { as?: 'article' | 'section'; className?: string; children: ReactNode }) {
+  return <Tag className={`overflow-hidden rounded-lg border border-rule bg-white ${className}`}>{children}</Tag>;
+}
+
+/** Shown once per card when any offer in it came from the sample provider. Live data gets no tag. */
+function SampleTag({ show }: { show: boolean }) {
+  return show ? <span className="shrink-0 rounded bg-caution-tint px-1.5 text-xs font-medium text-caution">Sample data</span> : null;
+}
+
+const options = (n: number) => (n === 1 ? '1 option' : `${n} options`);
+
+/** "3 nights, Tue 8 Dec to Fri 11 Dec" */
+const stay = (h: HotelOffer) => {
+  const nights = daysBetween(h.check_in, h.check_out);
+  return `${nights} ${nights === 1 ? 'night' : 'nights'}, ${shortDate(h.check_in)} to ${shortDate(h.check_out)}`;
+};
+
+/**
+ * All picks of one search in one card, so they read as a comparison: what was searched on top, a row per pick.
+ * "Sample data" sits in the header when every pick is sample data, else on the rows that are.
+ */
+function PickGroup({ title, note, sample, children }: { title: string; note: string; sample: boolean; children: ReactNode }) {
   return (
-    <li className={`overflow-hidden rounded-lg border bg-white ${featured ? 'border-route/50' : 'border-rule'}`}>{children}</li>
+    <div className="picks">
+      <CardShell>
+        <header className="flex items-start justify-between gap-3 border-b border-rule px-4 py-3">
+          <div className="min-w-0">
+            <h3 className="font-semibold">{title}</h3>
+            <p className="text-xs text-muted">{note}</p>
+          </div>
+          <SampleTag show={sample} />
+        </header>
+        <ul className="divide-y divide-rule">{children}</ul>
+      </CardShell>
+    </div>
   );
 }
 
-function SourceTag({ source }: { source: Source }) {
-  return source === 'fallback' ? (
-    <span className="shrink-0 rounded bg-caution-tint px-1.5 text-xs font-medium text-caution">Sample data</span>
-  ) : (
-    <span className="shrink-0 text-xs text-muted">Live</span>
-  );
-}
+/** One row of a pick group. The recommended pick differs by one thing only: its row is tinted. */
+const PickRow = ({ label, children }: { label: PickLabel; children: ReactNode }) => (
+  <li className={label === 'best_overall' ? 'bg-route-tint/70' : ''}>{children}</li>
+);
 
-/** Label and source on one line, the server's reason under them, shown exactly as sent. */
-function PickHeader({ label, reason, source, policy }: { label: PickLabel; reason: string; source: Source; policy?: PickPolicy }) {
-  const featured = label === 'best_overall';
+/** Label and the server's reason on one line, any policy note under them. */
+function PickHeader({ label, reason, sample, policy }: { label: PickLabel; reason: string; sample: boolean; policy?: PickPolicy }) {
   return (
-    <div className={`px-4 pb-2 pt-3 ${featured ? 'bg-route-tint' : ''}`}>
-      <div className="flex items-baseline justify-between gap-3">
-        <p className={`text-sm font-semibold ${featured ? 'text-route-dark' : ''}`}>{LABELS[label]}</p>
-        <SourceTag source={source} />
+    <div className="px-4 pt-2.5">
+      <div className="flex items-start justify-between gap-3">
+        <p className="min-w-0">
+          <span className="font-semibold">{LABELS[label]}</span> <span className="text-xs text-muted">{reason}</span>
+        </p>
+        <SampleTag show={sample} />
       </div>
-      <p className="mt-0.5 text-xs text-muted">{reason}</p>
       {policy && policy.level !== 'ok' ? (
-        <p className={`mt-1 text-xs font-medium ${policy.level === 'hard' ? 'text-danger' : 'text-caution'}`}>
+        <p className={`mt-0.5 text-xs font-medium ${policy.level === 'hard' ? 'text-danger' : 'text-caution'}`}>
           {policy.level === 'hard' ? 'Not allowed by travel policy.' : 'Outside travel policy, needs a business reason.'} {policy.message}
         </p>
       ) : null}
@@ -78,140 +149,241 @@ function PickHeader({ label, reason, source, policy }: { label: PickLabel; reaso
   );
 }
 
-/** Filled on the recommended pick, outlined on the rest, so one action stands out. */
-function ChooseButton({ text, onChoose, disabled, primary = true, children }: Choose & { text: string; primary?: boolean; children: string }) {
-  const look = primary ? 'bg-route text-white hover:bg-route-dark' : 'border border-route text-route hover:bg-route-tint';
+const CheckIcon = () => (
+  <svg viewBox="0 0 16 16" aria-hidden="true" className="size-4">
+    <path d="M3 8.5l3.2 3.2L13 5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+/**
+ * Choose, or "Chosen" once the user's next message is this pick's sentence. After a choice the other picks
+ * lose their buttons, and picks in older replies never have one: the conversation has moved on.
+ */
+function PickAction({ text, name, sentences, onChoose, disabled, answer = null, live = true }: Choose & { text: string; name: string; sentences: string[] }) {
+  if (answer === text) {
+    return (
+      <span className="inline-flex min-h-11 min-w-24 items-center justify-center gap-1.5 font-semibold text-success">
+        <CheckIcon />
+        Chosen
+      </span>
+    );
+  }
+  if (!live || (answer !== null && sentences.includes(answer))) return null;
   return (
     <button
       type="button"
       disabled={disabled}
       onClick={() => onChoose(text)}
-      className={`min-h-11 shrink-0 rounded-md px-4 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${look}`}
+      aria-label={`Choose ${name}`}
+      className="min-h-11 min-w-24 shrink-0 rounded-md border border-route px-3 font-semibold text-route hover:bg-route-tint disabled:cursor-not-allowed disabled:opacity-40"
     >
-      {children}
+      Choose
     </button>
   );
 }
 
+/** Keeps the price in the same place whether the pick has a button, "Chosen", or nothing. */
+const ActionSlot = ({ children }: { children: ReactNode }) => <span className="flex min-w-24 justify-end">{children}</span>;
+
 const stopsText = (stops: number) => (stops === 0 ? 'Nonstop' : stops === 1 ? '1 stop' : `${stops} stops`);
 
-// No duration line: the server sends none, and the two times are local clocks in different time zones,
-// so subtracting them would show a wrong number.
-type PickProps<O> = { label: PickLabel; reason: string; offer: O; policy?: PickPolicy } & Choose;
+type PickProps<O> = { label: PickLabel; reason: string; offer: O; policy?: PickPolicy; action: ReactNode; sample: boolean; showDate: boolean };
 
-function FlightCard({ label, reason, offer: f, policy, ...choose }: PickProps<FlightOffer>) {
+/** Departure, a line carrying the duration and the stops, arrival. Airports under the times. */
+function Timeline({ flight: f }: { flight: FlightOffer }) {
   const extraDays = daysBetween(f.depart_at, f.arrive_at);
   return (
-    <Shell featured={label === 'best_overall'}>
-      <PickHeader label={label} reason={reason} source={f.source} policy={policy} />
-      <div className="flight-row">
-        <div className="flight-airline">
-          <p className="font-semibold">{f.airline}</p>
-          <p className="text-xs text-muted">{f.flight_number}</p>
-          <p className="text-xs text-muted">
-            <span className="capitalize">{f.cabin}</span>, {shortDate(f.depart_at)}
-          </p>
-        </div>
-        <div className="flight-times grid grid-cols-[auto_1fr_auto] items-center gap-x-3 tabular-nums">
-          <span className="text-xl font-semibold">{clockTime(f.depart_at)}</span>
-          <span className="flex items-center gap-2 text-xs text-muted">
-            <span className="h-px flex-1 bg-route/40" />
-            {stopsText(f.stops)}
-            <span className="h-px flex-1 bg-route/40" />
-          </span>
-          <span className="text-xl font-semibold">
-            {clockTime(f.arrive_at)}
-            {extraDays > 0 ? <sup className="ml-0.5 text-xs font-normal text-muted">+{extraDays}</sup> : null}
-          </span>
-          <span className="text-xs text-muted">{f.origin}</span>
-          <span />
-          <span className="text-xs text-muted">{f.destination}</span>
-        </div>
-        <div className="flight-action">
-          <span className="text-lg font-semibold tabular-nums">{formatMoney(f.price_cents, f.currency)}</span>
-          <ChooseButton
-            primary={label === 'best_overall'}
-            text={`I'll take ${f.airline} ${f.flight_number} on ${shortDate(f.depart_at)}.`}
-            {...choose}
-          >
-            Choose flight
-          </ChooseButton>
-        </div>
-      </div>
-    </Shell>
+    <div className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 tabular-nums">
+      <span className="text-xl font-semibold">{clockTime(f.depart_at)}</span>
+      <span className="row-span-2 flex flex-col items-center whitespace-nowrap text-xs text-muted">
+        {f.duration_minutes ? <span>{formatDuration(f.duration_minutes)}</span> : null}
+        <span className="my-1 flex h-px w-full items-center justify-evenly bg-route/50" aria-hidden="true">
+          {Array.from({ length: f.stops }, (_, i) => (
+            <span key={i} className="size-1.5 rounded-full bg-white ring-1 ring-route" />
+          ))}
+        </span>
+        <span>{stopsText(f.stops)}</span>
+      </span>
+      <span className="text-xl font-semibold">
+        {clockTime(f.arrive_at)}
+        {extraDays > 0 ? (
+          <sup className="ml-0.5 text-xs font-normal text-muted">
+            +{extraDays}
+            <span className="sr-only"> {extraDays === 1 ? 'day' : 'days'}</span>
+          </sup>
+        ) : null}
+      </span>
+      <span className="text-xs text-muted">{f.origin}</span>
+      <span className="text-xs text-muted">{f.destination}</span>
+    </div>
   );
 }
 
-function HotelCard({ label, reason, offer: h, policy, ...choose }: PickProps<HotelOffer>) {
-  const nights = daysBetween(h.check_in, h.check_out);
+/** The airline's two-letter code, from the flight number: a mark to scan by, not a logo. */
+function CarrierBadge({ flightNumber }: { flightNumber: string }) {
   return (
-    <Shell featured={label === 'best_overall'}>
-      <PickHeader label={label} reason={reason} source={h.source} policy={policy} />
-      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3 px-4 pb-4 pt-3">
-        <div className="min-w-[14rem] flex-1">
-          <h3 className="text-lg font-semibold">{h.name}</h3>
-          <p className="mt-1 text-xs text-muted">
-            Rated {h.rating} of 5. {h.distance_to_center_km} km from the center.
-          </p>
-          <p className="text-xs text-muted">
-            {nights} {nights === 1 ? 'night' : 'nights'}, {shortDate(h.check_in)} to {shortDate(h.check_out)}
-          </p>
-        </div>
-        <div className="flex items-center gap-4">
-          <div className="text-right tabular-nums">
-            <div className="text-lg font-semibold">{formatMoney(h.total_cents, h.currency)}</div>
-            <div className="text-xs text-muted">{formatMoney(h.nightly_cents, h.currency)} a night</div>
+    <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-md bg-paper text-xs font-semibold text-muted ring-1 ring-rule">
+      {carrierCode(flightNumber)}
+    </span>
+  );
+}
+
+function FlightPick({ label, reason, offer: f, policy, action, sample, showDate }: PickProps<FlightOffer>) {
+  return (
+    <PickRow label={label}>
+      <PickHeader label={label} reason={reason} sample={sample} policy={policy} />
+      <div className="pick-body flight-body">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <CarrierBadge flightNumber={f.flight_number} />
+          <div className="min-w-0">
+            <p className="line-clamp-2 text-xs font-semibold" title={f.airline}>
+              {f.airline}
+            </p>
+            <p className="text-xs text-muted">
+              {f.flight_number}
+              {showDate ? `, ${shortDate(f.depart_at)}` : ''}
+            </p>
+            <p className="text-xs capitalize text-muted">{f.cabin}</p>
           </div>
-          <ChooseButton text={`I'll take ${h.name}.`} {...choose}>
-            Choose this hotel
-          </ChooseButton>
+        </div>
+        <Timeline flight={f} />
+        <div className="pick-action">
+          <span className={HERO_PRICE}>{formatMoney(f.price_cents, f.currency)}</span>
+          <ActionSlot>{action}</ActionSlot>
         </div>
       </div>
-    </Shell>
+    </PickRow>
+  );
+}
+
+function HotelPick({ label, reason, offer: h, policy, action, sample, showDate }: PickProps<HotelOffer>) {
+  return (
+    <PickRow label={label}>
+      <PickHeader label={label} reason={reason} sample={sample} policy={policy} />
+      <div className="pick-body hotel-body">
+        <div className="min-w-0">
+          <p className="line-clamp-2 font-semibold">{h.name}</p>
+          <p className="text-xs text-muted">
+            Rated {h.rating} of 5, {h.distance_to_center_km} km from the center
+          </p>
+          {showDate ? <p className="text-xs text-muted">{stay(h)}</p> : null}
+        </div>
+        <div className="pick-action">
+          <div className="tabular-nums">
+            <p className={HERO_PRICE}>{formatMoney(h.total_cents, h.currency)}</p>
+            <p className="text-xs text-muted">{formatMoney(h.nightly_cents, h.currency)} a night</p>
+          </div>
+          <ActionSlot>{action}</ActionSlot>
+        </div>
+      </div>
+    </PickRow>
   );
 }
 
 const expiryTime = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
 
-/** The words that change with what confirming does. Statuses mean the same for every kind. */
-const WORDING: Record<ProposalKind, { title: string; pending: string; confirm: string; keep: string; done: string; simulated: string; dropped: string; expired: string }> = {
+/** "in 29 min", "in 1 h 5 min", "in under a minute": time left is easier to judge than a clock time. */
+export function timeLeft(ms: number): string {
+  const minutes = Math.ceil(ms / 60_000);
+  if (ms < 60_000) return 'in under a minute';
+  if (minutes < 60) return `in ${minutes} min`;
+  const rest = minutes % 60;
+  return `in ${Math.floor(minutes / 60)} h${rest ? ` ${rest} min` : ''}`;
+}
+
+/** The pending proposal's deadline as time left; the exact local time is in the tooltip. */
+function Expiry({ at }: { at: string }) {
+  return (
+    <p className="text-xs text-muted">
+      <time dateTime={at} title={`Expires at ${expiryTime.format(new Date(at))}`}>
+        Expires {timeLeft(Date.parse(at) - Date.now())}
+      </time>
+      .
+    </p>
+  );
+}
+
+type Tone = 'route' | 'success' | 'caution' | 'danger' | 'muted';
+const TONES: Record<Tone, string> = {
+  route: 'bg-route-tint text-route-dark',
+  success: 'bg-success-tint text-success',
+  caution: 'bg-caution-tint text-caution',
+  danger: 'bg-danger-tint text-danger',
+  muted: 'bg-paper text-muted ring-1 ring-inset ring-rule',
+};
+export type Chip = { label: string; tone: Tone };
+
+function StatusChip({ chip }: { chip: Chip }) {
+  return <span className={`shrink-0 rounded px-2 py-0.5 text-xs font-semibold ${TONES[chip.tone]}`}>{chip.label}</span>;
+}
+
+/** A proposal's status as one word. Green only once the thing asked for is done: booked, changed, cancelled. */
+export function proposalChip(kind: ProposalKind, status: TripProposal['status']): Chip {
+  switch (status) {
+    case 'pending':
+      return { label: 'Proposed', tone: 'route' };
+    case 'confirmed':
+      return { label: { trip: 'Booked', flight_change: 'Changed', trip_cancellation: 'Trip cancelled' }[kind], tone: 'success' };
+    case 'sent_for_review':
+      return { label: 'Sent for review', tone: 'caution' };
+    case 'cancelled':
+      return { label: kind === 'trip' ? 'Cancelled' : 'Dropped', tone: 'muted' };
+    case 'expired':
+      return { label: 'Expired', tone: 'muted' };
+  }
+}
+
+/** The words that change with what confirming does. A button label has a full form and a short one for phone width. */
+const WORDING: Record<ProposalKind, { eyebrow: string; confirm: [string, string]; keep: [string, string]; simulated: string; cancelled: string; expired: string }> = {
   trip: {
-    title: 'Trip proposal',
-    pending: 'Not booked yet.',
-    confirm: 'Confirm booking',
-    keep: 'Cancel proposal',
-    done: 'Booked',
-    simulated: 'Simulated booking: nothing was purchased.',
-    dropped: 'Cancelled. Nothing was booked.',
-    expired: 'Expired. Ask for a new proposal to book this trip.',
+    eyebrow: 'Trip proposal',
+    confirm: ['Confirm booking', 'Confirm'],
+    keep: ['Cancel proposal', 'Cancel'],
+    simulated: 'Simulated booking, nothing was purchased.',
+    cancelled: 'Nothing was booked.',
+    expired: 'Ask for a new proposal to book this trip.',
   },
   flight_change: {
-    title: 'Flight change',
-    pending: 'Not changed yet.',
-    confirm: 'Confirm change',
-    keep: 'Keep current flight',
-    done: 'Flight changed',
-    simulated: 'Simulated change: nothing was charged or refunded.',
-    dropped: 'Dropped. Your flight was not changed.',
-    expired: 'Expired. Ask again to change this flight.',
+    eyebrow: 'Flight change',
+    confirm: ['Confirm change', 'Confirm'],
+    keep: ['Keep current flight', 'Keep flight'],
+    simulated: 'Simulated change, nothing was charged or refunded.',
+    cancelled: 'Your flight was not changed.',
+    expired: 'Ask again to change this flight.',
   },
   trip_cancellation: {
-    title: 'Trip cancellation',
-    pending: 'Not cancelled yet.',
-    confirm: 'Confirm cancellation',
-    keep: 'Keep trip',
-    done: 'Trip cancelled',
-    simulated: 'Simulated cancellation: nothing was refunded.',
-    dropped: 'Dropped. Your trip was not cancelled.',
-    expired: 'Expired. Ask again to cancel this trip.',
+    eyebrow: 'Trip cancellation',
+    confirm: ['Confirm cancellation', 'Confirm'],
+    keep: ['Keep trip', 'Keep trip'],
+    simulated: 'Simulated cancellation, nothing was refunded.',
+    cancelled: 'Your trip was not cancelled.',
+    expired: 'Ask again to cancel this trip.',
   },
 };
+
+const Label = ({ text: [long, short] }: { text: [string, string] }) => (
+  <>
+    <span className="label-long">{long}</span>
+    <span className="label-short">{short}</span>
+  </>
+);
+
+/** A small label and its amount on one baseline, with a real gap between them (not a trailing space). */
+function LabelledAmount({ label, value, struck, className = '' }: { label: string; value: string; struck: boolean; className?: string }) {
+  return (
+    <p className={`flex items-baseline gap-2 ${className}`}>
+      <span className="text-xs text-muted">{label}</span>
+      <span className={`${HERO_PRICE} ${struck ? 'line-through' : ''}`}>{value}</span>
+    </p>
+  );
+}
 
 /** "+€40" or "-€25": a fare difference always shows its sign. */
 const signedMoney = (cents: number, currency: string) => `${cents > 0 ? '+' : ''}${formatMoney(cents, currency)}`;
 
 /**
- * A trip to confirm. The buttons call the server directly; the card shown is always the server's latest copy.
+ * A trip to confirm, drawn as a small checkout: what it is and its status, the lines, the total, the decision.
+ * Once confirmed it reads as a receipt. The buttons call the server directly; the card shown is the server's latest copy.
  * At most two buttons and a few fields, so the same card can be drawn in Slack.
  */
 function ProposalCard({ proposal: p, onDecide, disabled }: { proposal: TripProposal; onDecide: Decide; disabled: boolean }) {
@@ -223,17 +395,22 @@ function ProposalCard({ proposal: p, onDecide, disabled }: { proposal: TripPropo
     const left = Date.parse(p.expires_at) - Date.now();
     if (p.status !== 'pending' || left <= 0) return;
     const timer = setTimeout(redraw, Math.min(left + 250, 2 ** 31 - 1));
-    return () => clearTimeout(timer);
+    // ...and keep "Expires in N min" current while it waits.
+    const tick = setInterval(redraw, 20_000);
+    return () => {
+      clearTimeout(timer);
+      clearInterval(tick);
+    };
   }, [p.status, p.expires_at]);
-  // The server marks a proposal expired after 30 minutes; grey it out here too once the time has passed.
+  // The server marks a proposal expired after a while; grey it out here too once the time has passed.
   const status = p.status === 'pending' && Date.parse(p.expires_at) <= Date.now() ? 'expired' : p.status;
   const review = p.policy.level === 'soft';
   const kind = p.proposal_kind ?? 'trip';
   const words = WORDING[kind];
   const sample = [p.outbound, p.return_flight, p.hotel, p.previous_flight].some((offer) => offer?.source === 'fallback');
   const closed = status === 'cancelled' || status === 'expired';
-  const was = p.previous_flight ? <FlightLine title="Was" flight={p.previous_flight} muted /> : null;
-  const statusLine = { confirmed: `${words.done}.`, sent_for_review: 'Sent for manager review.', cancelled: words.dropped, expired: words.expired };
+  const eyebrow = `${words.eyebrow}${kind !== 'trip' && p.trip_id != null ? `, trip ${p.trip_id}` : ''}`;
+  const refund = p.difference_cents != null ? -p.difference_cents : p.total_cents;
 
   async function decide(action: 'confirm' | 'cancel') {
     setWorking(action);
@@ -242,126 +419,133 @@ function ProposalCard({ proposal: p, onDecide, disabled }: { proposal: TripPropo
   }
 
   return (
-    <article className={`overflow-hidden rounded-lg border bg-white ${status === 'pending' ? 'border-route/50' : 'border-rule'} ${closed ? 'text-muted' : ''}`}>
-      <header className={`px-4 pb-2 pt-3 ${status === 'pending' ? 'bg-route-tint' : ''}`}>
-        <div className="flex items-baseline justify-between gap-3">
-          <h3 className={`text-sm font-semibold ${status === 'pending' ? 'text-route-dark' : ''}`}>
-            {words.title}
-            {kind !== 'trip' && p.trip_id != null ? `, trip ${p.trip_id}` : ''}
-          </h3>
-          {sample ? <SourceTag source="fallback" /> : <SourceTag source="live" />}
-        </div>
-        <p className="mt-0.5 text-xs text-muted">
-          {status === 'pending' ? `${words.pending} Expires at ${expiryTime.format(new Date(p.expires_at))}.` : statusLine[status]}
-        </p>
-      </header>
+    <div className="cq">
+      <CardShell>
+        <header className="border-b border-rule px-4 pb-3 pt-3">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs text-muted">{eyebrow}</p>
+              {p.title ? <h3 className="font-semibold">{p.title}</h3> : null}
+              {p.dates ? <p className="text-xs text-muted">{p.dates}</p> : null}
+            </div>
+            <div className="flex flex-col items-end gap-1">
+              <StatusChip chip={proposalChip(kind, status)} />
+              <SampleTag show={sample} />
+            </div>
+          </div>
+          {kind === 'flight_change' && p.difference_cents != null ? (
+            <LabelledAmount className="mt-2" label="Fare difference" value={signedMoney(p.difference_cents, p.currency)} struck={closed} />
+          ) : null}
+          {kind === 'trip_cancellation' ? (
+            <LabelledAmount className="mt-2" label="Refund" value={formatMoney(refund, p.currency)} struck={closed} />
+          ) : null}
+        </header>
 
-      <dl className="divide-y divide-rule px-4">
-        {p.outbound ? <FlightLine title="Outbound" flight={p.outbound} /> : null}
-        {p.changed_leg === 'outbound' ? was : null}
-        {p.return_flight ? <FlightLine title="Return" flight={p.return_flight} /> : null}
-        {p.changed_leg !== 'outbound' ? was : null}
-        {p.hotel ? <HotelLine hotel={p.hotel} /> : null}
-      </dl>
+        <dl className={`divide-y divide-rule px-4 ${closed || (kind === 'trip_cancellation' && status === 'confirmed') ? 'text-muted' : ''}`}>
+          {p.outbound ? <FlightLine title="Outbound" flight={p.outbound} was={p.changed_leg === 'outbound' ? p.previous_flight : null} /> : null}
+          {p.return_flight ? <FlightLine title="Return" flight={p.return_flight} was={p.changed_leg === 'return' ? p.previous_flight : null} /> : null}
+          {p.hotel ? <HotelLine hotel={p.hotel} /> : null}
+        </dl>
 
-      {review ? (
-        <div className="mx-4 mb-3 rounded-md bg-caution-tint px-3 py-2 text-xs text-caution">
-          <p className="font-semibold">
-            Outside travel policy.{status === 'pending' ? ' Confirming sends it to your manager for review.' : ''}
+        {review ? (
+          <div className="mx-4 mb-3 rounded-md bg-caution-tint px-3 py-2 text-xs text-caution">
+            <p className="font-semibold">
+              Outside travel policy.{status === 'pending' ? ' Confirming sends it to your manager for review.' : ''}
+            </p>
+            <ul className="mt-1 list-disc pl-4">
+              {p.policy.violations.map((v) => (
+                <li key={v.rule}>{v.message}</li>
+              ))}
+            </ul>
+            {p.business_reason ? <p className="mt-1 text-ink">Your reason: {p.business_reason}</p> : null}
+          </div>
+        ) : kind !== 'trip_cancellation' && !closed ? (
+          // Said out loud, not only implied by the absence of a warning: this is the moment the user commits.
+          <p className="mx-4 mb-3 flex items-center gap-1.5 text-xs font-medium text-success">
+            <CheckIcon />
+            Within travel policy
           </p>
-          <ul className="mt-1 list-disc pl-4">
-            {p.policy.violations.map((v) => (
-              <li key={v.rule}>{v.message}</li>
-            ))}
-          </ul>
-          {p.business_reason ? <p className="mt-1 text-ink">Your reason: {p.business_reason}</p> : null}
-        </div>
-      ) : null}
+        ) : null}
 
-      <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-rule px-4 py-2">
-        <ProposalAmount proposal={p} kind={kind} closed={closed} />
-        {status === 'pending' ? (
-          <div className="flex gap-2">
-            <button
-              type="button"
-              disabled={disabled || working !== null}
-              onClick={() => decide('cancel')}
-              className="min-h-11 rounded-md border border-rule px-3 text-sm font-semibold hover:border-muted disabled:opacity-40"
-            >
-              {working === 'cancel' ? 'Sending' : words.keep}
-            </button>
-            <button
-              type="button"
-              disabled={disabled || working !== null}
-              onClick={() => decide('confirm')}
-              className={`min-h-11 rounded-md px-4 text-sm font-semibold text-white disabled:opacity-40 ${
-                kind === 'trip_cancellation' ? 'bg-danger hover:bg-danger/90' : 'bg-route hover:bg-route-dark'
-              }`}
-            >
-              {working === 'confirm' ? 'Sending' : review ? 'Send for manager review' : words.confirm}
-            </button>
+        <div className="proposal-footer border-t border-rule px-4 py-3">
+          {kind !== 'trip_cancellation' ? (
+            <div>
+              <LabelledAmount label={kind === 'flight_change' ? 'New trip total' : 'Total'} value={formatMoney(p.total_cents, p.currency)} struck={closed} />
+              {status === 'pending' ? <Expiry at={p.expires_at} /> : null}
+            </div>
+          ) : status === 'pending' ? (
+            <Expiry at={p.expires_at} />
+          ) : null}
+          {status === 'pending' ? (
+            <div className="proposal-buttons">
+              <button
+                type="button"
+                disabled={disabled || working !== null}
+                onClick={() => decide('cancel')}
+                className="min-h-11 rounded-md border border-rule bg-white px-3 font-semibold hover:border-muted disabled:opacity-40"
+              >
+                {working === 'cancel' ? 'Sending' : <Label text={words.keep} />}
+              </button>
+              <button
+                type="button"
+                disabled={disabled || working !== null}
+                onClick={() => decide('confirm')}
+                className={`min-h-11 rounded-md px-4 font-semibold disabled:opacity-40 ${
+                  kind === 'trip_cancellation'
+                    ? 'border border-danger bg-white text-danger hover:bg-danger-tint' // destructive, but not a red slab
+                    : 'bg-route text-white hover:bg-route-dark'
+                }`}
+              >
+                {working === 'confirm' ? 'Sending' : <Label text={review ? ['Send for manager review', 'Send for review'] : words.confirm} />}
+              </button>
+            </div>
+          ) : null}
+        </div>
+
+        {status === 'confirmed' || status === 'sent_for_review' ? (
+          <div className="border-t border-dashed border-rule px-4 py-3">
+            {status === 'sent_for_review' ? <p className="mb-2">Waiting for your manager's review.</p> : null}
+            {p.confirmation_code ? (
+              <>
+                <p className="text-xs text-muted">Confirmation code</p>
+                <p className="font-mono text-xl font-semibold tracking-wider">{p.confirmation_code}</p>
+              </>
+            ) : null}
+            {p.simulated ? <p className="mt-1 text-xs text-muted">{words.simulated}</p> : null}
           </div>
         ) : null}
-      </footer>
-
-      {status === 'confirmed' || status === 'sent_for_review' ? (
-        <p className="border-t border-rule px-4 py-2 text-xs">
-          {status === 'confirmed' ? words.done : 'Waiting for manager review'}.
-          {p.confirmation_code ? (
-            <>
-              {' '}Confirmation <span className="font-semibold">{p.confirmation_code}</span>.
-            </>
-          ) : null}
-          {p.simulated ? ` ${words.simulated}` : ''}
-        </p>
-      ) : null}
-      {problem ? (
-        <p role="alert" className="border-t border-rule px-4 py-2 text-xs text-danger">
-          {problem}
-        </p>
-      ) : null}
-    </article>
-  );
-}
-
-/** The money that matters for the kind: the trip total, the signed fare difference, or the refund. */
-function ProposalAmount({ proposal: p, kind, closed }: { proposal: TripProposal; kind: ProposalKind; closed: boolean }) {
-  const strike = closed ? 'line-through' : '';
-  if (kind === 'flight_change' && p.difference_cents != null) {
-    return (
-      <div className="tabular-nums">
-        <span className="text-xs text-muted">Fare difference </span>
-        <span className={`text-lg font-semibold ${strike}`}>{signedMoney(p.difference_cents, p.currency)}</span>
-        <span className="text-xs text-muted">. New trip total {formatMoney(p.total_cents, p.currency)}</span>
-      </div>
-    );
-  }
-  if (kind === 'trip_cancellation') {
-    return (
-      <div className="tabular-nums">
-        <span className="text-xs text-muted">Refund </span>
-        <span className={`text-lg font-semibold ${strike}`}>
-          {formatMoney(p.difference_cents != null ? -p.difference_cents : p.total_cents, p.currency)}
-        </span>
-      </div>
-    );
-  }
-  return (
-    <div className="tabular-nums">
-      <span className="text-xs text-muted">Total </span>
-      <span className={`text-lg font-semibold ${strike}`}>{formatMoney(p.total_cents, p.currency)}</span>
+        {closed ? <p className="border-t border-rule px-4 py-2 text-xs text-muted">{words[status]}</p> : null}
+        {problem ? (
+          <p role="alert" className="border-t border-rule px-4 py-2 text-xs text-danger">
+            {problem}
+          </p>
+        ) : null}
+      </CardShell>
     </div>
   );
 }
 
-function FlightLine({ title, flight: f, muted = false }: { title: string; flight: FlightOffer; muted?: boolean }) {
+const flightTimes = (f: FlightOffer) => `${clockTime(f.depart_at)} to ${clockTime(f.arrive_at)}`;
+
+/** One flight as a line in a list. `was` is the flight a change replaces: shown struck through under the new one. */
+function FlightLine({ title, flight: f, was }: { title: string; flight: FlightOffer; was?: FlightOffer | null }) {
+  const length = f.duration_minutes ? `, ${formatDuration(f.duration_minutes)}` : '';
   return (
     <Line
-      muted={muted}
       title={title}
       main={`${f.airline} ${f.flight_number}, ${shortDate(f.depart_at)}`}
-      detail={`${f.origin} ${clockTime(f.depart_at)} to ${f.destination} ${clockTime(f.arrive_at)}, ${stopsText(f.stops).toLowerCase()}`}
+      detail={`${f.origin} ${clockTime(f.depart_at)} to ${f.destination} ${clockTime(f.arrive_at)}${length}, ${stopsText(f.stops).toLowerCase()}`}
       price={formatMoney(f.price_cents, f.currency)}
+      extra={
+        was ? (
+          <p className="text-xs text-muted">
+            <span className="sr-only">Replaces </span>
+            <del>
+              {was.airline} {was.flight_number}, {flightTimes(was)}, {formatMoney(was.price_cents, was.currency)}
+            </del>
+          </p>
+        ) : null
+      }
     />
   );
 }
@@ -377,55 +561,71 @@ function HotelLine({ hotel: h }: { hotel: HotelOffer }) {
   );
 }
 
-function Line({ title, main, detail, price, muted = false }: { title: string; main: string; detail: string; price: string; muted?: boolean }) {
+function Line({ title, main, detail, price, extra }: { title: string; main: string; detail: string; price: string; extra?: ReactNode }) {
   return (
-    <div className={`grid grid-cols-[5rem_1fr_auto] gap-x-3 py-2.5 ${muted ? 'text-muted' : ''}`}>
+    <div className="grid grid-cols-[4.5rem_1fr_auto] gap-x-3 py-2.5">
       <dt className="text-xs text-muted">{title}</dt>
-      <dd>
+      <dd className="min-w-0">
         <p className="font-semibold">{main}</p>
         <p className="text-xs text-muted">{detail}</p>
+        {extra}
       </dd>
-      <dd className="font-semibold tabular-nums">{price}</dd>
+      <dd className={ROW_PRICE}>{price}</dd>
     </div>
   );
 }
 
-const TRIP_STATUS: Record<Trip['status'], string> = { booked: 'Booked', sent_for_review: 'Waiting for manager review', cancelled: 'Cancelled' };
+/** A booked trip's status as one word. A cancelled trip is red, not just grey. */
+export function tripChip(status: Trip['status']): Chip {
+  return { booked: { label: 'Booked', tone: 'success' }, sent_for_review: { label: 'Sent for review', tone: 'caution' }, cancelled: { label: 'Cancelled', tone: 'danger' } }[
+    status
+  ] as Chip;
+}
 
-/** The user's booked trips, newest first, each with what it booked. */
+/** The user's trips, newest first: each leads with where and when, its status, code and total, then what it booked. */
 function TripsCard({ trips }: { trips: Trip[] }) {
   return (
-    <section className="overflow-hidden rounded-lg border border-rule bg-white">
-      <h3 className="px-4 pb-1 pt-3 text-sm font-semibold">Your trips</h3>
-      <ul className="divide-y divide-rule">
-        {trips.map((t) => (
-          <li key={t.id} className={`px-4 py-2 ${t.status === 'cancelled' ? 'text-muted' : ''}`}>
-            <div className="flex items-baseline justify-between gap-3">
-              <p className="text-xs text-muted">
-                Trip {t.id}. {TRIP_STATUS[t.status]}. Confirmation{' '}
-                <span className={`font-semibold ${t.status === 'cancelled' ? '' : 'text-ink'}`}>{t.confirmation_code}</span>.
-              </p>
-              <span className={`font-semibold tabular-nums ${t.status === 'cancelled' ? 'line-through' : ''}`}>
-                {formatMoney(t.total_cents, t.currency)}
-              </span>
-            </div>
-            <dl className="divide-y divide-rule/60">
-              {t.outbound ? <FlightLine title="Outbound" flight={t.outbound} /> : null}
-              {t.return_flight ? <FlightLine title="Return" flight={t.return_flight} /> : null}
-              {t.hotel ? <HotelLine hotel={t.hotel} /> : null}
-            </dl>
-          </li>
-        ))}
+    <CardShell as="section">
+      <h3 className="px-4 pb-2 pt-3 font-semibold">Your trips</h3>
+      <ul className="divide-y divide-rule border-t border-rule">
+        {trips.map((t) => {
+          const cancelled = t.status === 'cancelled';
+          return (
+            <li key={t.id} className={`px-4 py-3 ${cancelled ? 'bg-paper' : ''}`}>
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="font-semibold">{t.title ?? `Trip ${t.id}`}</p>
+                  {t.dates ? <p className="text-xs text-muted">{t.dates}</p> : null}
+                </div>
+                <StatusChip chip={tripChip(t.status)} />
+              </div>
+              <div className="mt-1 flex items-baseline justify-between gap-3">
+                <p className="text-xs text-muted">
+                  Trip {t.id}, confirmation <span className="font-mono text-ink">{t.confirmation_code}</span>
+                </p>
+                <span className={`${HERO_PRICE} ${cancelled ? 'text-muted line-through' : ''}`}>{formatMoney(t.total_cents, t.currency)}</span>
+              </div>
+              {/* A cancelled trip lists nothing: there is nothing left to fly or stay in. */}
+              {cancelled ? null : (
+                <dl className="mt-1 divide-y divide-rule/60">
+                  {t.outbound ? <FlightLine title="Outbound" flight={t.outbound} /> : null}
+                  {t.return_flight ? <FlightLine title="Return" flight={t.return_flight} /> : null}
+                  {t.hotel ? <HotelLine hotel={t.hotel} /> : null}
+                </dl>
+              )}
+            </li>
+          );
+        })}
       </ul>
-    </section>
+    </CardShell>
   );
 }
 
 /** One row per flight and hotel stay, oldest first. A total only when every row is in one currency. */
 function ExpensesCard({ expenses, totalCents, currency }: { expenses: Expense[]; totalCents: number; currency: string | null }) {
   return (
-    <section className="overflow-hidden rounded-lg border border-rule bg-white">
-      <h3 className="px-4 pb-1 pt-3 text-sm font-semibold">Your expenses</h3>
+    <CardShell as="section">
+      <h3 className="px-4 pb-1 pt-3 font-semibold">Your expenses</h3>
       <div className="overflow-x-auto px-4 pb-2">
         <table className="w-full text-left">
           <thead className="text-xs text-muted">
@@ -442,7 +642,7 @@ function ExpensesCard({ expenses, totalCents, currency }: { expenses: Expense[];
                 <td className="whitespace-nowrap py-2 pr-3 text-xs text-muted">{shortDate(e.created_at)}</td>
                 <td className="py-2 pr-3">{e.description}</td>
                 <td className="py-2 pr-3 text-xs text-muted">{e.trip_id}</td>
-                <td className="py-2 text-right tabular-nums">{formatMoney(e.amount_cents, e.currency)}</td>
+                <td className={`whitespace-nowrap py-2 text-right tabular-nums ${e.amount_cents < 0 ? 'text-success' : ''}`}>{formatMoney(e.amount_cents, e.currency)}</td>
               </tr>
             ))}
           </tbody>
@@ -450,12 +650,12 @@ function ExpensesCard({ expenses, totalCents, currency }: { expenses: Expense[];
             <tfoot className="border-t border-ink/30">
               <tr>
                 <th scope="row" colSpan={3} className="py-2 text-left font-semibold">Total</th>
-                <td className="py-2 text-right font-semibold tabular-nums">{formatMoney(totalCents, currency)}</td>
+                <td className={`py-2 text-right ${HERO_PRICE}`}>{formatMoney(totalCents, currency)}</td>
               </tr>
             </tfoot>
           ) : null}
         </table>
       </div>
-    </section>
+    </CardShell>
   );
 }

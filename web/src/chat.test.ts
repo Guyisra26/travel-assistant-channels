@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReplyLost, streamChat } from './api';
-import { chatReducer, initialState, retryText, type ChatState } from './chat';
-import { daysBetween, formatMoney, clockTime } from './format';
+import { chatReducer, initialState, pickState, retryText, TOO_FAST, type ChatState, type Message } from './chat';
+import { carrierCode, daysBetween, formatDuration, formatMoney, clockTime } from './format';
 import { createSseParser } from './sse';
 import type { AguiEvent, Card, ServerMessage } from './types';
 
@@ -128,5 +128,42 @@ describe('streamChat', () => {
     await expect(streamChat('hi', () => {})).rejects.toBeInstanceOf(ReplyLost);
     serve(new ReadableStream({ start: (c) => (c.enqueue(encode('data: {not json\n\n')), c.close()) }));
     await expect(streamChat('hi', () => {})).rejects.toThrow('The connection broke off before the reply arrived.');
+  });
+});
+
+describe('pickState', () => {
+  const user = (id: string, text: string): Message => ({ id, role: 'user', text });
+  const reply = (id: string): Message => ({ id, role: 'assistant', text: 'Three flights fit.', status: 'ok', cards: [card] });
+
+  it('names the pick the user chose, from the message right after the reply', () => {
+    const messages = [user('1', 'Fly to Berlin'), reply('2'), user('3', "I'll take El Al LY 2371 on Tue 8 Dec."), reply('4')];
+    expect(pickState(messages, 1)).toEqual({ answer: "I'll take El Al LY 2371 on Tue 8 Dec.", live: false });
+  });
+
+  it('keeps only the latest reply choosable', () => {
+    const messages = [reply('1'), user('2', 'Cheaper please'), reply('3')];
+    expect(pickState(messages, 0).live).toBe(false);
+    expect(pickState(messages, 2)).toEqual({ answer: null, live: true });
+  });
+
+  it('closes the picks once a new conversation starts after them', () => {
+    expect(pickState([reply('1'), { id: '2', role: 'divider' }], 0).live).toBe(false);
+  });
+});
+
+describe('format', () => {
+  it('writes a duration in hours and minutes', () => {
+    expect([formatDuration(265), formatDuration(300), formatDuration(45)]).toEqual(['4h 25m', '5h', '45m']);
+  });
+
+  it('reads the airline code from a flight number with or without a space', () => {
+    expect([carrierCode('LY 2371'), carrierCode('lh691')]).toEqual(['LY', 'LH']);
+  });
+});
+
+describe('retryText', () => {
+  it('offers no resend for the rate-limit reply: sending again at once would only repeat it', () => {
+    const messages: Message[] = [{ id: '1', role: 'user', text: 'Fly to Berlin' }, { id: '2', role: 'assistant', text: TOO_FAST, status: 'error', cards: [] }];
+    expect(retryText(messages)).toBeNull();
   });
 });
