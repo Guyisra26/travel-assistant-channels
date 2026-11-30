@@ -185,7 +185,7 @@ function EmptyState({ onPick }: { onPick: (text: string) => void }) {
 
 type MessageProps = { message: Message; busy: boolean; onChoose: (text: string) => void; onDecide: Decide; onRetry: (() => void) | null };
 
-function MessageView({ message: m, busy, onChoose, onDecide, onRetry }: MessageProps) {
+export function MessageView({ message: m, busy, onChoose, onDecide, onRetry }: MessageProps) {
   if (m.role === 'divider') {
     return (
       <li className="flex items-center gap-3 text-xs text-muted">
@@ -228,7 +228,7 @@ function MessageView({ message: m, busy, onChoose, onDecide, onRetry }: MessageP
 }
 
 /** The turn in flight: one line naming the current step, then any cards that already arrived. */
-function RunView({ run }: { run: Run }) {
+export function RunView({ run }: { run: Run }) {
   const seconds = useElapsedSeconds(run.startedAt);
   return (
     <li className="space-y-3">
@@ -247,7 +247,7 @@ function RunView({ run }: { run: Run }) {
 }
 
 /** The reply is being worked on by the server, but not through this page's stream. Never a resend. */
-function AwaitingView({ checking, onCheck }: { checking: boolean; onCheck: () => void }) {
+export function AwaitingView({ checking, onCheck }: { checking: boolean; onCheck: () => void }) {
   return checking ? (
     <li role="status" className="flex items-center gap-2 text-muted">
       <span className="spinner" aria-hidden="true" />
