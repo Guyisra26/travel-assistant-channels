@@ -264,7 +264,7 @@ async def test_a_confirm_click_books_once_redraws_the_card_without_buttons_and_s
     await channel.handle_decision("confirm", proposal_id, "T1", "U1", "D1", ts, client)
     [trip] = store(tmp_path).trips(KEY)
     *_, (_, outcome, _) = saved(tmp_path, KEY)
-    assert outcome.startswith(f"Booked. Confirmation {trip['confirmation_code']}.")
+    assert outcome.startswith(f"Your trip is booked, confirmation {trip['confirmation_code']}, ")
     assert client.calls == [("chat_update", redrawn(tmp_path)), ("chat_postMessage", {"channel": "D1", "text": outcome})]
     blocks = client.calls[0][1]["blocks"]
     assert not any(b["type"] == "actions" for b in blocks)
@@ -333,7 +333,7 @@ async def test_a_proposal_with_no_stored_message_gets_its_outcome_as_a_new_messa
     client = RecordingClient()
     await channel.handle_decision("confirm", proposal_id, "T1", "U1", "D1", "ts-9", client)
     [(_, outcome, _)] = saved(tmp_path, KEY)
-    assert outcome.startswith("Booked.")
+    assert outcome.startswith("Your trip is booked, ")
     assert client.calls == [("chat_postMessage", {"channel": "D1", "text": outcome})]
 
 

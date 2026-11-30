@@ -456,7 +456,7 @@ def test_confirm_books_the_proposal_and_history_shows_its_new_status(tmp_path):
     assert (card["proposal_id"], card["status"]) == (proposal_id, "confirmed")
     assert message["role"] == "assistant" and message["status"] == "ok"
     assert message["text"] == (
-        f"Booked. Confirmation {card['confirmation_code']}. Total €174. This is a simulated booking; nothing was purchased."
+        f"Your trip is booked, confirmation {card['confirmation_code']}, total €174. It's a simulated booking, so nothing was purchased."
     )
     user, proposed, booked = client.get("/api/history").json()["messages"]
     assert [c["kind"] for c in proposed["cards"]] == ["hotel_picks", "trip_proposal"]
@@ -541,7 +541,7 @@ def test_confirm_never_calls_the_model(tmp_path):
     response = client.post(f"/api/proposals/{proposal_id}/confirm")
     assert response.status_code == 200
     assert response.json()["card"]["status"] == "confirmed"
-    assert response.json()["message"]["text"].startswith("Booked.")
+    assert response.json()["message"]["text"].startswith("Your trip is booked, ")
 
 
 def test_confirming_a_cancellation_proposal_cancels_the_trip(tmp_path):
@@ -555,5 +555,5 @@ def test_confirming_a_cancellation_proposal_cancels_the_trip(tmp_path):
     response = client.post(f"/api/proposals/{proposal_id}/confirm")
     assert response.status_code == 200
     assert (response.json()["card"]["status"], response.json()["card"]["proposal_kind"]) == ("confirmed", "trip_cancellation")
-    assert response.json()["message"]["text"].startswith("Trip cancelled. Refund €174.")
+    assert response.json()["message"]["text"].startswith("Your trip is cancelled, with a refund of €174.")
     assert [t["status"] for t in booking.trips(key)] == ["cancelled"]

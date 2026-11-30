@@ -29,7 +29,7 @@ def test_the_first_confirm_books_and_saves_one_message_with_the_outcome(setup):
     assert decision.outcome.status == "confirmed"
     assert decision.card == booking.card(KEY, proposal_id) and decision.card["status"] == "confirmed"
     assert decision.message.text == decision.outcome.message
-    assert decision.message.text.startswith(f"Booked. Confirmation {decision.card['confirmation_code']}.")
+    assert decision.message.text.startswith(f"Your trip is booked, confirmation {decision.card['confirmation_code']}, ")
     assert conversations.history(KEY) == [decision.message]
     assert decision.message.role == "assistant" and decision.message.status == "ok"
 

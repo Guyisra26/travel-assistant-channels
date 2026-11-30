@@ -33,12 +33,12 @@ PROPOSAL_TTL = timedelta(minutes=30)
 MAX_NIGHTS = 30  # the longest hotel stay one trip may book
 
 NOT_FOUND = "There is no such proposal."
-SIMULATED = "This is a simulated booking; nothing was purchased."
+SIMULATED = "It's a simulated booking, so nothing was purchased."
 # What each kind of proposal did not really do: said with its outcome and on its card.
 SIMULATED_BY_KIND = {
     "trip": SIMULATED,
-    "flight_change": "This is a simulated change; nothing was purchased or changed with an airline.",
-    "trip_cancellation": "This is a simulated cancellation; no money was refunded.",
+    "flight_change": "It's a simulated change, so nothing was charged.",
+    "trip_cancellation": "It's a simulated cancellation, so no money moves.",
 }
 CANCELLED = "Proposal cancelled."
 _TRIP_STATUS = {"booked": "booked", "sent_for_review": "sent for manager review", "cancelled": "cancelled"}
@@ -210,12 +210,12 @@ def _done(proposal: Proposal, trip: Trip) -> str:
     """The sentence for the user once a proposal is confirmed."""
     simulated = SIMULATED_BY_KIND[proposal.kind]
     if proposal.kind == "trip_cancellation":
-        return f"Trip cancelled. Refund {euros(trip.total_cents)}. {simulated}"
+        return f"Your trip is cancelled, with a refund of {euros(trip.total_cents)}. {simulated}"
     if proposal.kind == "flight_change":
-        first = "Flight change sent for manager review." if proposal.requires_review else "Flight changed."
-        return f"{first} New total {euros(trip.total_cents)} (fare difference {_signed(_difference(proposal))}). {simulated}"
-    first = "Booked." if trip.status == "booked" else "Sent for manager review."
-    return f"{first} Confirmation {trip.confirmation_code}. Total {euros(trip.total_cents)}. {simulated}"
+        first = "Your flight change is sent to your manager for review." if proposal.requires_review else "Your flight is changed."
+        return f"{first} The new trip total is {euros(trip.total_cents)} ({_signed(_difference(proposal))}). {simulated}"
+    first = "Your trip is booked" if trip.status == "booked" else "Sent to your manager for review"
+    return f"{first}, confirmation {trip.confirmation_code}, total {euros(trip.total_cents)}. {simulated}"
 
 
 def _pending_line(proposal: Proposal) -> str:

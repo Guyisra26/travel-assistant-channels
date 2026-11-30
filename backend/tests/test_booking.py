@@ -274,7 +274,7 @@ def test_confirm_books_the_trip_with_one_expense_per_item(booking, store):
     assert (trip.status, trip.user_id, trip.total_cents, trip.currency) == ("booked", ALICE, 47_000, "EUR")
     assert re.fullmatch(r"[A-Z0-9]{6}", trip.confirmation_code)
     assert outcome.message == (
-        f"Booked. Confirmation {trip.confirmation_code}. Total €470. This is a simulated booking; nothing was purchased."
+        f"Your trip is booked, confirmation {trip.confirmation_code}, total €470. It's a simulated booking, so nothing was purchased."
     )
     expenses = [(e["trip_id"], e["description"], e["amount_cents"], e["currency"]) for e in store.expenses(ALICE)]
     assert expenses == [
@@ -368,7 +368,7 @@ def test_a_soft_violation_with_a_reason_is_sent_for_review_on_confirm(booking):
     proposal_id = booking.propose_trip(ALICE, flight_offer_id=PRICEY.id, business_reason="Only flight that day").proposal.id
     outcome = booking.confirm(ALICE, proposal_id)
     assert (outcome.status, outcome.trip.status) == ("confirmed", "sent_for_review")
-    assert outcome.message.startswith("Sent for manager review.")
+    assert outcome.message.startswith("Sent to your manager for review, confirmation ")
     assert booking.card(ALICE, proposal_id)["status"] == "sent_for_review"
 
 
@@ -563,8 +563,8 @@ def test_a_flight_change_is_only_proposed_then_confirm_applies_it_to_the_same_tr
     assert (changed.id, changed.status, changed.total_cents, changed.confirmation_code) == (trip.id, "booked", 43_000, trip.confirmation_code)
     assert (changed.plan.outbound, changed.plan.return_flight, changed.plan.hotel) == (CHEAPER_OUT, BACK, HOTEL)
     assert done.message == (
-        "Flight changed. New total €430 (fare difference -€40). "
-        "This is a simulated change; nothing was purchased or changed with an airline."
+        "Your flight is changed. The new trip total is €430 (-€40). "
+        "It's a simulated change, so nothing was charged."
     )
     expenses = [(e["trip_id"], e["description"], e["amount_cents"]) for e in store.expenses(ALICE)]
     assert expenses[3:] == [(trip.id, "Flight change TLV-BER: fare difference", -4_000)]
@@ -578,7 +578,7 @@ def test_a_change_at_the_same_fare_adds_no_expense(booking, store):
     same_fare = flight("FL-OUT-3", 21_000, number="LY 307")
     booking.remember_offers(ALICE, [same_fare])
     done = booking.confirm(ALICE, booking.propose_flight_change(ALICE, trip.id, "outbound", same_fare.id).proposal.id)
-    assert "fare difference €0" in done.message
+    assert "(€0)" in done.message
     assert len(store.expenses(ALICE)) == 3
 
 
@@ -601,7 +601,7 @@ def test_an_out_of_policy_new_flight_needs_a_reason_then_the_change_is_sent_for_
     assert (outcome.status, outcome.proposal.requires_review, outcome.proposal.business_reason) == ("proposed", True, "Only seat that day")
     done = booking.confirm(ALICE, outcome.proposal.id)
     assert done.trip.status == "sent_for_review"
-    assert done.message.startswith("Flight change sent for manager review. New total €1002 (fare difference +€532).")
+    assert done.message.startswith("Your flight change is sent to your manager for review. The new trip total is €1002 (+€532).")
     assert booking.card(ALICE, outcome.proposal.id)["status"] == "sent_for_review"
 
 
@@ -710,7 +710,7 @@ def test_a_cancellation_is_only_proposed_then_confirm_cancels_the_trip_and_refun
     done = booking.confirm(ALICE, proposal.id)
     assert (done.status, done.trip.id, done.trip.status) == ("confirmed", trip.id, "cancelled")
     assert (done.trip.plan, done.trip.total_cents) == (trip.plan, 47_000)  # kept as the record
-    assert done.message == "Trip cancelled. Refund €470. This is a simulated cancellation; no money was refunded."
+    assert done.message == "Your trip is cancelled, with a refund of €470. It's a simulated cancellation, so no money moves."
     assert [(e["description"], e["amount_cents"]) for e in store.expenses(ALICE)][3:] == [("Refund: trip cancelled", -47_000)]
     assert booking.expenses(ALICE)["total_cents"] == 0
     assert [(t["id"], t["status"]) for t in booking.trips(ALICE)] == [(trip.id, "cancelled")]
@@ -729,7 +729,7 @@ def test_two_changes_then_a_cancellation_keep_the_total_and_the_expenses_in_step
         assert (done.status, done.trip.total_cents, booking.expenses(ALICE)["total_cents"]) == ("confirmed", total, total)
     done = booking.confirm(ALICE, booking.propose_trip_cancellation(ALICE, trip.id).proposal.id)
     assert (done.trip.status, done.trip.total_cents) == ("cancelled", 49_500)
-    assert done.message.startswith("Trip cancelled. Refund €495.")
+    assert done.message.startswith("Your trip is cancelled, with a refund of €495.")
     assert sum(e["amount_cents"] for e in booking.expenses(ALICE)["expenses"]) == 0
 
 

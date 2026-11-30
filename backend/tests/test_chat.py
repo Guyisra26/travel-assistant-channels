@@ -30,7 +30,7 @@ def test_confirm_and_cancel_act_on_the_newest_pending_proposal(tmp_path):
     said = decide(booking, conversations, KEY, "confirm")
     card = booking.card(KEY, older)
     assert card["status"] == "confirmed"
-    assert said.startswith(f"Booked. Confirmation {card['confirmation_code']}.")
+    assert said.startswith(f"Your trip is booked, confirmation {card['confirmation_code']}, ")
     assert decide(booking, conversations, KEY, "confirm") == "There is no pending proposal."
     assert decide(booking, conversations, "terminal:other", "cancel") == "There is no pending proposal."
     # Like every channel, each first success is saved once to the conversation shown later.
