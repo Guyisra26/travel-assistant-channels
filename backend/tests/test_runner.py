@@ -13,7 +13,7 @@ from app.services.providers.fallback import FallbackProvider
 from app.storage.bookings import Bookings
 from app.storage.conversations import Conversations
 from app.storage.db import connect
-from tests.fakes import broken_model, scripted
+from tests.fakes import broken_model, scripted, slow_model
 
 HOTEL_ARGS = {"city": "Berlin", "check_in": "2026-12-07", "check_out": "2026-12-09"}
 FLIGHT_ARGS = {"origin": "Tel Aviv", "destination": "Berlin", "day": "2026-12-07"}
@@ -34,13 +34,14 @@ def hotel_picks() -> list[dict]:
     return [{**pick.model_dump(mode="json"), "policy": check_hotel(pick.offer).model_dump()} for pick in picks]
 
 
-def make_runner(tmp_path, model) -> Runner:
+def make_runner(tmp_path, model, **options) -> Runner:
     return Runner(
         agent=build_agent(model),
         conversations=Conversations(connect(tmp_path / "t.db")),
         catalog=Catalog(FallbackProvider()),
         booking=booking_of(tmp_path),
         today=lambda: date(2026, 11, 29),
+        **options,
     )
 
 
@@ -172,6 +173,20 @@ async def test_the_model_never_sees_a_failed_turn(tmp_path):
     assert reply == Reply(APOLOGY, ok=False)
     await make_runner(tmp_path, good.model).run_turn("slack:U1", "and in Rome?")
     assert good.user_texts_seen[1] == ["hotels in Berlin", "and in Rome?"]
+
+
+async def test_a_turn_that_takes_too_long_gets_the_apology_and_frees_the_conversation(tmp_path):
+    runner = make_runner(tmp_path, slow_model(seconds=2, reply="back to normal"), turn_timeout=0.05)
+    reply = await runner.run_turn("slack:U1", "this one hangs")
+    assert reply == Reply(APOLOGY, ok=False)
+    store = stored(tmp_path)
+    assert [(m.role, m.text, m.status) for m in store.history("slack:U1")] == [
+        ("user", "this one hangs", "ok"),
+        ("assistant", APOLOGY, "error"),
+    ]
+    assert store.context("slack:U1") == []
+    # The conversation's lock was released: the next turn runs.
+    assert await runner.run_turn("slack:U1", "hello again") == Reply("back to normal", ok=True)
 
 
 async def test_two_rejected_tool_calls_in_a_row_do_not_end_the_conversation(tmp_path):

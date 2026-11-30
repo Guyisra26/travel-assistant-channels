@@ -78,12 +78,14 @@ class Runner:
         catalog: Catalog,
         booking: Booking,
         today: Callable[[], date] = date.today,
+        turn_timeout: float = 90,  # seconds; a model that hangs longer gets the apology instead of holding the conversation
     ) -> None:
         self._agent = agent
         self._conversations = conversations
         self._catalog = catalog
         self._booking = booking
         self._today = today
+        self._turn_timeout = turn_timeout
         # One lock per conversation: two messages in the same conversation are
         # answered one after the other, so the second sees the first's result.
         self._locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
@@ -109,7 +111,10 @@ class Runner:
             history = self._conversations.context(key)
             try:
                 reply, new_messages, cards = "", [], []
-                async with self._agent.run_stream_events(text, message_history=history, deps=deps) as events:
+                # Past the limit the run is cancelled and raises TimeoutError, which takes the apology path below.
+                async with asyncio.timeout(self._turn_timeout), self._agent.run_stream_events(
+                    text, message_history=history, deps=deps
+                ) as events:
                     async for event in events:
                         if isinstance(event, FunctionToolCallEvent):
                             part = event.part

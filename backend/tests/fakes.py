@@ -5,6 +5,7 @@ final text. The fake also records what it was shown, so a test can check what
 reached the model.
 """
 
+import asyncio
 import json
 from dataclasses import dataclass, field
 
@@ -64,3 +65,19 @@ def broken_model() -> FunctionModel:
         yield ""
 
     return FunctionModel(broken, stream_function=broken_stream)
+
+
+def slow_model(seconds: float, reply: str) -> FunctionModel:
+    """A model whose first request hangs for `seconds`; every request after it answers `reply` at once."""
+    requests = []
+
+    async def answer(messages, info):
+        requests.append(messages)
+        if len(requests) == 1:
+            await asyncio.sleep(seconds)
+        return ModelResponse(parts=[TextPart(reply)])
+
+    async def stream(messages, info):
+        yield (await answer(messages, info)).parts[0].content
+
+    return FunctionModel(answer, stream_function=stream)
