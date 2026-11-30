@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { CardView, proposalChip } from './cards';
+import { CardView, proposalChip, tripChip } from './cards';
 import type { Card } from './types';
 
 const render = (card: unknown, choose: { answer?: string | null; live?: boolean } = {}) =>
@@ -107,5 +107,10 @@ describe('proposalChip', () => {
     expect(proposalChip('trip', 'cancelled')).toEqual({ label: 'Cancelled', tone: 'muted' });
     expect(proposalChip('trip_cancellation', 'cancelled')).toEqual({ label: 'Dropped', tone: 'muted' });
     expect(proposalChip('flight_change', 'expired')).toEqual({ label: 'Expired', tone: 'muted' });
+  });
+
+  it('marks a cancelled trip red, not only grey', () => {
+    expect(tripChip('cancelled')).toEqual({ label: 'Cancelled', tone: 'danger' });
+    expect(tripChip('booked').tone).toBe('success');
   });
 });

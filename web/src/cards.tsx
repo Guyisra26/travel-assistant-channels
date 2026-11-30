@@ -479,42 +479,57 @@ function Line({ title, main, detail, price, extra }: { title: string; main: stri
   );
 }
 
-const TRIP_STATUS: Record<Trip['status'], string> = { booked: 'Booked', sent_for_review: 'Waiting for manager review', cancelled: 'Cancelled' };
+/** A booked trip's status as one word. A cancelled trip is red, not just grey. */
+export function tripChip(status: Trip['status']): Chip {
+  return { booked: { label: 'Booked', tone: 'success' }, sent_for_review: { label: 'Sent for review', tone: 'caution' }, cancelled: { label: 'Cancelled', tone: 'danger' } }[
+    status
+  ] as Chip;
+}
 
-/** The user's booked trips, newest first, each with what it booked. */
+/** The user's trips, newest first: each leads with where and when, its status, code and total, then what it booked. */
 function TripsCard({ trips }: { trips: Trip[] }) {
   return (
-    <section className="overflow-hidden rounded-lg border border-rule bg-white">
-      <h3 className="px-4 pb-1 pt-3 text-sm font-semibold">Your trips</h3>
-      <ul className="divide-y divide-rule">
-        {trips.map((t) => (
-          <li key={t.id} className={`px-4 py-2 ${t.status === 'cancelled' ? 'text-muted' : ''}`}>
-            <div className="flex items-baseline justify-between gap-3">
-              <p className="text-xs text-muted">
-                Trip {t.id}. {TRIP_STATUS[t.status]}. Confirmation{' '}
-                <span className={`font-semibold ${t.status === 'cancelled' ? '' : 'text-ink'}`}>{t.confirmation_code}</span>.
-              </p>
-              <span className={`font-semibold tabular-nums ${t.status === 'cancelled' ? 'line-through' : ''}`}>
-                {formatMoney(t.total_cents, t.currency)}
-              </span>
-            </div>
-            <dl className="divide-y divide-rule/60">
-              {t.outbound ? <FlightLine title="Outbound" flight={t.outbound} /> : null}
-              {t.return_flight ? <FlightLine title="Return" flight={t.return_flight} /> : null}
-              {t.hotel ? <HotelLine hotel={t.hotel} /> : null}
-            </dl>
-          </li>
-        ))}
+    <CardShell as="section">
+      <h3 className="px-4 pb-2 pt-3 font-semibold">Your trips</h3>
+      <ul className="divide-y divide-rule border-t border-rule">
+        {trips.map((t) => {
+          const cancelled = t.status === 'cancelled';
+          return (
+            <li key={t.id} className={`px-4 py-3 ${cancelled ? 'bg-paper' : ''}`}>
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="font-semibold">{t.title ?? `Trip ${t.id}`}</p>
+                  {t.dates ? <p className="text-xs text-muted">{t.dates}</p> : null}
+                </div>
+                <StatusChip chip={tripChip(t.status)} />
+              </div>
+              <div className="mt-1 flex items-baseline justify-between gap-3">
+                <p className="text-xs text-muted">
+                  Trip {t.id}, confirmation <span className="font-mono text-ink">{t.confirmation_code}</span>
+                </p>
+                <span className={`${HERO_PRICE} ${cancelled ? 'text-muted line-through' : ''}`}>{formatMoney(t.total_cents, t.currency)}</span>
+              </div>
+              {/* A cancelled trip lists nothing: there is nothing left to fly or stay in. */}
+              {cancelled ? null : (
+                <dl className="mt-1 divide-y divide-rule/60">
+                  {t.outbound ? <FlightLine title="Outbound" flight={t.outbound} /> : null}
+                  {t.return_flight ? <FlightLine title="Return" flight={t.return_flight} /> : null}
+                  {t.hotel ? <HotelLine hotel={t.hotel} /> : null}
+                </dl>
+              )}
+            </li>
+          );
+        })}
       </ul>
-    </section>
+    </CardShell>
   );
 }
 
 /** One row per flight and hotel stay, oldest first. A total only when every row is in one currency. */
 function ExpensesCard({ expenses, totalCents, currency }: { expenses: Expense[]; totalCents: number; currency: string | null }) {
   return (
-    <section className="overflow-hidden rounded-lg border border-rule bg-white">
-      <h3 className="px-4 pb-1 pt-3 text-sm font-semibold">Your expenses</h3>
+    <CardShell as="section">
+      <h3 className="px-4 pb-1 pt-3 font-semibold">Your expenses</h3>
       <div className="overflow-x-auto px-4 pb-2">
         <table className="w-full text-left">
           <thead className="text-xs text-muted">
@@ -531,7 +546,7 @@ function ExpensesCard({ expenses, totalCents, currency }: { expenses: Expense[];
                 <td className="whitespace-nowrap py-2 pr-3 text-xs text-muted">{shortDate(e.created_at)}</td>
                 <td className="py-2 pr-3">{e.description}</td>
                 <td className="py-2 pr-3 text-xs text-muted">{e.trip_id}</td>
-                <td className="py-2 text-right tabular-nums">{formatMoney(e.amount_cents, e.currency)}</td>
+                <td className={`whitespace-nowrap py-2 text-right tabular-nums ${e.amount_cents < 0 ? 'text-success' : ''}`}>{formatMoney(e.amount_cents, e.currency)}</td>
               </tr>
             ))}
           </tbody>
@@ -539,12 +554,12 @@ function ExpensesCard({ expenses, totalCents, currency }: { expenses: Expense[];
             <tfoot className="border-t border-ink/30">
               <tr>
                 <th scope="row" colSpan={3} className="py-2 text-left font-semibold">Total</th>
-                <td className="py-2 text-right font-semibold tabular-nums">{formatMoney(totalCents, currency)}</td>
+                <td className={`py-2 text-right ${HERO_PRICE}`}>{formatMoney(totalCents, currency)}</td>
               </tr>
             </tfoot>
           ) : null}
         </table>
       </div>
-    </section>
+    </CardShell>
   );
 }
