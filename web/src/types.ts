@@ -41,10 +41,22 @@ export type Pick<O> = { label: PickLabel; reason: string; offer: O; policy?: Pic
 
 export type ProposalStatus = 'pending' | 'confirmed' | 'sent_for_review' | 'cancelled' | 'expired';
 
-/** A trip the user can confirm or cancel. Its status is the server's; the browser only shows it. */
+/** What confirming does: book a new trip, change one flight of a booked trip, or cancel a booked trip. */
+export type ProposalKind = 'trip' | 'flight_change' | 'trip_cancellation';
+
+/**
+ * A trip the user can confirm or cancel. Its status is the server's; the browser only shows it.
+ * outbound / return_flight / hotel are the plan after the change (for a cancellation: the plan being cancelled).
+ * Cards stored before changes and cancellations existed have no proposal_kind and the fields after it: read them as a booking.
+ */
 export type TripProposal = {
   kind: 'trip_proposal';
   proposal_id: string;
+  proposal_kind?: ProposalKind;
+  trip_id?: number | null;
+  difference_cents?: number | null; // fare difference for a change (may be negative); minus the trip total for a cancellation
+  changed_leg?: 'outbound' | 'return' | null;
+  previous_flight?: FlightOffer | null; // the flight a change replaces
   status: ProposalStatus;
   outbound: FlightOffer | null;
   return_flight: FlightOffer | null;
@@ -61,7 +73,7 @@ export type TripProposal = {
 /** A booked trip, newest first in the trips card. */
 export type Trip = {
   id: number;
-  status: 'booked' | 'sent_for_review';
+  status: 'booked' | 'sent_for_review' | 'cancelled';
   confirmation_code: string;
   total_cents: number;
   currency: string;
