@@ -296,6 +296,18 @@ def test_a_bad_message_is_rejected_and_nothing_is_saved(tmp_path, body):
     assert client.get("/api/history").json() == EMPTY_HISTORY
 
 
+@pytest.mark.parametrize("path", ["/api/chat", "/slack/events"])
+def test_a_body_over_64_kb_is_refused_before_it_is_read(tmp_path, path):
+    script = scripted("never")
+    client = TestClient(make_app(tmp_path, script.model))
+    client.get("/api/health")  # an id, so the history below is this browser's
+    response = client.post(path, json=chat_body("x" * 1_000_000))
+    assert response.status_code == 413
+    assert "detail" in response.json()
+    assert client.get("/api/history").json() == EMPTY_HISTORY
+    assert script.user_texts_seen == []
+
+
 def test_history_comes_in_pages_newest_first(tmp_path):
     client = TestClient(make_app(tmp_path, scripted("hi").model))
     client.get("/api/health")  # get an id

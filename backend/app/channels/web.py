@@ -59,6 +59,7 @@ from app.storage.conversations import Conversations
 log = logging.getLogger(__name__)
 
 MAX_TEXT_CHARS = 4000
+MAX_BODY_BYTES = 64 * 1024  # a chat body holds one message of MAX_TEXT_CHARS; Slack's payloads are far smaller too
 COOKIE_NAME = "uid"
 COOKIE_MAX_AGE = 365 * 24 * 60 * 60  # one year, in seconds
 
@@ -95,6 +96,14 @@ def create_app(runner: Runner, conversations: Conversations, booking: Booking, s
                 secure=settings.cookie_secure,
             )
         return response
+
+    # Added after `identify`, so it runs first: a refused request gets no id either.
+    @app.middleware("http")
+    async def limit_size(request: Request, call_next):
+        """Refuse a request whose body is over MAX_BODY_BYTES, before anything reads it."""
+        if int(request.headers.get("content-length") or 0) > MAX_BODY_BYTES:
+            return JSONResponse({"detail": "The request is too large."}, status_code=413)
+        return await call_next(request)
 
     @app.get("/api/health")
     async def health() -> dict:
