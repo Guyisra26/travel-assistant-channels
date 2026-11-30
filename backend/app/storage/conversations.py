@@ -3,7 +3,7 @@
 Two tables, because what the model is shown and what the user is shown differ:
 - turns: what the model is shown. One row per successful turn, in the model
   library's message format. `context` reads it, starting after the last
-  "new conversation".
+  "new conversation", and at most the last CONTEXT_TURNS turns.
 - messages: what the user is shown. One row per message on screen, including a
   failed turn's message and its apology. `history` reads it, all of it, in pages.
 
@@ -17,6 +17,8 @@ from dataclasses import dataclass
 
 from pydantic_ai import ModelMessagesTypeAdapter
 from pydantic_ai.messages import ModelMessage
+
+CONTEXT_TURNS = 20  # the most turns the model is shown; a row is one whole turn, so a tool call always comes with its result
 
 
 @dataclass(frozen=True)
@@ -79,7 +81,7 @@ class Conversations:
         return _display(row) if row else None
 
     def context(self, key: str) -> list[ModelMessage]:
-        """What the model should be shown: the turns since the last "new conversation"."""
+        """What the model should be shown: the turns since the last "new conversation", at most the last CONTEXT_TURNS."""
         row = self._conn.execute(
             "SELECT after_turn_id FROM context_starts WHERE conversation_key = ?", (key,)
         ).fetchone()
@@ -98,9 +100,14 @@ class Conversations:
             )
 
     def _load(self, key: str, after_turn_id: int) -> list[ModelMessage]:
+        # shortcut: older turns are dropped, not summarised; summarise them once conversations need what was said long ago.
         rows = self._conn.execute(
-            "SELECT messages_json FROM turns WHERE conversation_key = ? AND id > ? ORDER BY id",
-            (key, after_turn_id),
+            """
+            SELECT messages_json FROM (
+                SELECT id, messages_json FROM turns WHERE conversation_key = ? AND id > ? ORDER BY id DESC LIMIT ?
+            ) ORDER BY id
+            """,
+            (key, after_turn_id, CONTEXT_TURNS),
         ).fetchall()
         return [message for row in rows for message in ModelMessagesTypeAdapter.validate_json(row["messages_json"])]
 

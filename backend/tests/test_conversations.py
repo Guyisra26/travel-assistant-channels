@@ -156,3 +156,12 @@ def test_the_message_with_a_proposal_is_found_in_its_own_conversation_only(tmp_p
     assert (found.text, found.cards[1]) == ("Proposed.", proposal)
     assert store.message_with_proposal("web:b", "p_1") is None
     assert store.message_with_proposal("web:a", "pX1") is None  # an exact match, not a pattern
+
+
+def test_the_model_is_shown_only_the_last_20_turns_and_the_user_still_sees_all(tmp_path):
+    store = Conversations(connect(tmp_path / "t.db"))
+    for n in range(25):
+        store.add_message("slack:U1", "user", f"q{n}")
+        store.save_turn("slack:U1", turn(f"q{n}", f"a{n}"), f"a{n}", [])
+    assert texts(store.context("slack:U1")) == [text for n in range(5, 25) for text in (f"q{n}", f"a{n}")]
+    assert len(store.history("slack:U1", limit=100)) == 50
