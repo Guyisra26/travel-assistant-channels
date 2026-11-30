@@ -107,6 +107,9 @@ async def test_model_calls_search_flights_and_gets_picks():
     result = await build_agent(scripted(call, "done").model).run("flights", deps=deps())
     returned = tool_returns(result)[0].content
     assert len(returned) == 3 and returned[0]["offer"]["destination"] == "BER"
+    for pick in returned:  # the card shows each flight's duration without working it out
+        offer = FlightOffer.model_validate(pick["offer"])
+        assert pick["offer"]["duration_minutes"] == (offer.arrive_at - offer.depart_at).total_seconds() // 60
 
 
 async def test_each_pick_carries_the_policy_code_decided():

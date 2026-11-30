@@ -236,7 +236,7 @@ def mrkdwn_texts(blocks: list[dict]) -> str:
 def test_a_pending_proposal_shows_its_items_total_status_and_two_buttons():
     card = proposal_card()
     blocks = blocks_for_reply("Here is the trip.", [card])
-    assert blocks[1] == {"type": "header", "text": {"type": "plain_text", "text": "Trip proposal"}}
+    assert blocks[1]["type"] == "header" and blocks[1]["text"]["text"].startswith("Trip proposal · Tel Aviv to Berlin · ")
     assert [b["type"] for b in blocks[-2:]] == ["divider", "actions"]
     [actions] = actions_blocks(blocks)
     pid = card["proposal_id"]
@@ -291,7 +291,7 @@ def change_and_cancellation_cards() -> tuple[dict, dict, Booking]:
 def test_a_flight_change_shows_the_new_flight_what_it_replaces_and_the_fare_difference():
     card, _, _ = change_and_cancellation_cards()
     blocks = blocks_for_reply("x", [card])
-    assert blocks[1] == {"type": "header", "text": {"type": "plain_text", "text": "Flight change"}}
+    assert blocks[1]["type"] == "header" and blocks[1]["text"]["text"].startswith("Flight change · Tel Aviv to Berlin · ")
     [actions] = actions_blocks(blocks)
     assert [e["text"]["text"] for e in actions["elements"]] == ["Confirm change", "Cancel"]
     shown = rendered(blocks)
@@ -306,7 +306,7 @@ def test_a_flight_change_shows_the_new_flight_what_it_replaces_and_the_fare_diff
 def test_a_cancellation_shows_the_trip_and_its_refund_and_once_confirmed_no_buttons():
     _, card, booking = change_and_cancellation_cards()
     blocks = blocks_for_reply("x", [card])
-    assert blocks[1] == {"type": "header", "text": {"type": "plain_text", "text": "Trip cancellation"}}
+    assert blocks[1]["type"] == "header" and blocks[1]["text"]["text"].startswith("Trip cancellation · Tel Aviv to Berlin · ")
     [actions] = actions_blocks(blocks)
     assert [e["text"]["text"] for e in actions["elements"]] == ["Confirm cancellation", "Keep trip"]
     shown = rendered(blocks)
@@ -350,7 +350,7 @@ def test_a_trips_card_is_one_line_per_trip_newest_first():
     assert header == {"type": "header", "text": {"type": "plain_text", "text": "Your trips"}}
     lines = section["text"]["text"].split("\n")
     assert len(lines) == 2
-    assert newer in lines[0] and "TLV → BER" in lines[0] and "Budget House Berlin" in lines[0] and "Booked" in lines[0]
+    assert newer in lines[0] and lines[0].startswith("*Tel Aviv to Berlin* · 7–9 Dec 2026") and "Budget House Berlin" in lines[0] and "Booked" in lines[0]
     assert money(card["trips"][0]["total_cents"], "EUR") in lines[0]
     assert older in lines[1] and "TLV → BER" not in lines[1]
 
@@ -383,3 +383,12 @@ def test_trip_and_expense_values_cannot_inject_slack_markup():
     trips["trips"][0]["hotel"]["name"] = "<!channel>"
     expenses["expenses"][0]["description"] = "Hotel <!here>"
     assert "<!" not in mrkdwn_texts(blocks_for_reply("x", [trips, expenses]))
+
+
+def test_a_flight_shows_its_duration_and_a_card_saved_without_one_still_renders():
+    from app.channels.slack_blocks import _flight
+
+    offer = {"airline": "El Al", "flight_number": "LY 303", "origin": "TLV", "destination": "BER", "depart_at": "2026-12-07T12:30:00",
+             "arrive_at": "2026-12-07T16:38:00", "stops": 0, "cabin": "economy", "price_cents": 29600, "currency": "EUR"}
+    assert "Nonstop · 4h 08m · Economy" in _flight({**offer, "duration_minutes": 248})
+    assert "Nonstop · Economy" in _flight(offer)

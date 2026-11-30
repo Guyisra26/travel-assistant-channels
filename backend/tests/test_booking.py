@@ -6,8 +6,8 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 
 from app.assistant.cards import refresh
-from app.domain.models import FlightChange, FlightOffer, HotelOffer, Trip
-from app.services.booking import PROPOSAL_TTL, Booking, BookingError
+from app.domain.models import FlightChange, FlightOffer, HotelOffer, Trip, TripPlan
+from app.services.booking import PROPOSAL_TTL, Booking, BookingError, trip_dates, trip_title
 from app.services.catalog import Catalog
 from app.storage.bookings import Bookings
 from app.storage.db import connect
@@ -428,7 +428,10 @@ def test_the_card_of_a_pending_proposal(booking):
         "difference_cents": None,
         "changed_leg": None,
         "previous_flight": None,
+        "title": "Tel Aviv to Berlin",
+        "dates": "7–9 Dec 2026",
     }
+    assert OUT.model_dump(mode="json")["duration_minutes"] == 240  # so the card shows each flight's duration
 
 
 def test_the_card_status_follows_the_database_and_the_clock(booking, clock):
@@ -503,12 +506,13 @@ def test_trips_are_this_users_newest_first_with_their_snapshot(booking, clock):
             "total_cents": 47_000, "currency": "EUR",
             "outbound": OUT.model_dump(mode="json"), "return_flight": BACK.model_dump(mode="json"),
             "hotel": HOTEL.model_dump(mode="json"), "created_at": "2026-11-29T10:05:00Z",
+            "title": "Tel Aviv to Berlin", "dates": "7–9 Dec 2026",
         },
         {
             "id": hotel_only.id, "status": "booked", "confirmation_code": hotel_only.confirmation_code,
             "total_cents": 8_000, "currency": "EUR",
             "outbound": None, "return_flight": None, "hotel": HOTEL.model_dump(mode="json"),
-            "created_at": "2026-11-29T10:00:00Z",
+            "created_at": "2026-11-29T10:00:00Z", "title": "Berlin", "dates": "7–9 Dec 2026",
         },
     ]
     assert booking.trips(BOB) == []
@@ -767,6 +771,33 @@ def test_confirming_one_proposal_on_a_trip_makes_the_others_on_it_unconfirmable(
     assert len(store.expenses(ALICE)) == 4
 
 
+# A trip's title and dates
+
+
+NOV_OUT = OUT.model_copy(update={"depart_at": datetime(2026, 11, 28, 8), "arrive_at": datetime(2026, 11, 28, 12)})
+DEC_BACK = BACK.model_copy(update={"depart_at": datetime(2026, 12, 2, 18), "arrive_at": datetime(2026, 12, 2, 22)})
+NEW_YEAR_HOTEL = HOTEL.model_copy(update={"check_in": date(2026, 12, 30), "check_out": date(2027, 1, 2)})
+UNKNOWN_AIRPORT = OUT.model_copy(update={"destination": "XXX"})
+
+
+@pytest.mark.parametrize(
+    ("plan", "title", "dates"),
+    [
+        (TripPlan(outbound=OUT, return_flight=BACK, hotel=HOTEL), "Tel Aviv to Berlin", "7–9 Dec 2026"),
+        (TripPlan(outbound=OUT, hotel=HOTEL), "Tel Aviv to Berlin", "7–9 Dec 2026"),
+        (TripPlan(outbound=OUT), "Tel Aviv to Berlin", "7 Dec 2026"),
+        (TripPlan(return_flight=BACK), "Berlin to Tel Aviv", "9 Dec 2026"),
+        (TripPlan(hotel=HOTEL), "Berlin", "7–9 Dec 2026"),
+        (TripPlan(outbound=NOV_OUT, return_flight=DEC_BACK), "Tel Aviv to Berlin", "28 Nov – 2 Dec 2026"),
+        (TripPlan(hotel=NEW_YEAR_HOTEL), "Berlin", "30 Dec 2026 – 2 Jan 2027"),
+        (TripPlan(outbound=UNKNOWN_AIRPORT), "Tel Aviv to XXX", "7 Dec 2026"),
+    ],
+    ids=["round trip", "out and hotel", "one way", "return only", "hotel only", "two months", "two years", "unknown airport"],
+)
+def test_a_trip_has_a_title_and_dates_from_its_plan(plan, title, dates):
+    assert (trip_title(plan), trip_dates(plan)) == (title, dates)
+
+
 # The cards and the state of a change and a cancellation
 
 
@@ -782,6 +813,8 @@ def test_the_card_of_a_flight_change_shows_the_plan_after_it_and_what_it_replace
         CHEAPER_OUT.model_dump(mode="json"), BACK.model_dump(mode="json"), HOTEL.model_dump(mode="json"),
     )
     assert (card["total_cents"], card["confirmation_code"]) == (43_000, trip.confirmation_code)
+    assert card["previous_flight"]["duration_minutes"] == 240
+    assert (card["title"], card["dates"]) == ("Tel Aviv to Berlin", "7–9 Dec 2026")
     booking.confirm(ALICE, proposal_id)
     assert refresh([card], booking, ALICE)[0]["status"] == "confirmed"
 
@@ -796,6 +829,7 @@ def test_the_card_of_a_cancellation_shows_the_trip_and_its_refund(booking):
     }
     assert (card["outbound"], card["hotel"], card["total_cents"]) == (OUT.model_dump(mode="json"), HOTEL.model_dump(mode="json"), 47_000)
     assert card["policy"] == {"level": "ok", "violations": []}
+    assert (card["title"], card["dates"]) == ("Tel Aviv to Berlin", "7–9 Dec 2026")
     booking.cancel(ALICE, proposal_id)
     assert refresh([card], booking, ALICE)[0]["status"] == "cancelled"
 

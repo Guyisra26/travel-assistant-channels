@@ -118,8 +118,14 @@ def _flight(offer: dict) -> str:
         f"{_escape(offer['airline'])} {_escape(offer['flight_number'])}\n"
         f"{_escape(offer['origin'])} → {_escape(offer['destination'])} · "
         f"{_when(offer['depart_at'])} → {_when(offer['arrive_at'])}\n"
-        f"{stops} · {offer['cabin'].capitalize()} · *{money(offer['price_cents'], offer['currency'])}*"
+        f"{stops}{_duration(offer)} · {offer['cabin'].capitalize()} · *{money(offer['price_cents'], offer['currency'])}*"
     )
+
+
+def _duration(offer: dict) -> str:
+    """' · 4h 08m', or nothing for a card saved before offers carried their duration."""
+    minutes = offer.get("duration_minutes")
+    return f" · {minutes // 60}h {minutes % 60:02d}m" if minutes else ""
 
 
 def _hotel(offer: dict) -> str:
@@ -175,7 +181,9 @@ def _proposal(card: dict) -> list[dict]:
         items = [f"*Cancel trip {code}*", *items, f"Refund *{money(-card['difference_cents'], currency)}*"]
     else:
         items.append(f"Total *{money(card['total_cents'], currency)}*")
-    blocks = [_header(TITLE[kind]), _section("\n\n".join(items))]
+    # Where and when, from the card; a card saved before it carried them shows the kind alone.
+    where = " · ".join(part for part in (TITLE[kind], card.get("title"), card.get("dates")) if part)
+    blocks = [_header(where), _section("\n\n".join(items))]
     blocks += [_context(violation["message"]) for violation in card["policy"]["violations"]]
     if card["business_reason"]:
         blocks.append(_context(f"Business reason: {card['business_reason']}"))
@@ -226,7 +234,9 @@ def _trips(card: dict) -> list[dict]:
         ]
         hotel = [_escape(trip["hotel"]["name"])] if trip["hotel"] else []
         money_and_status = [money(trip["total_cents"], trip["currency"]), TRIP_STATUS[trip["status"]]]
-        lines.append(" · ".join([f"*{trip['confirmation_code']}*", *flights, *hotel, *money_and_status]))
+        # A trip leads with where and when; one saved before it carried them leads with its flights.
+        what = [f"*{_escape(trip['title'])}*", trip["dates"]] if trip.get("title") else flights
+        lines.append(" · ".join([*what, f"`{trip['confirmation_code']}`", *hotel, *money_and_status]))
     return [_header("Your trips"), _section("\n".join(lines))]
 
 
