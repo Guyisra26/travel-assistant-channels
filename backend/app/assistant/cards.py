@@ -13,7 +13,7 @@ _KINDS = {
     "search_flights": "flight_picks",
     "search_hotels": "hotel_picks",
 }
-_PROPOSE_TOOLS = {"propose_trip", "propose_flight_change", "propose_trip_cancellation"}
+_PROPOSE_TOOLS = {"propose_trip", "propose_trip_update", "propose_trip_cancellation"}
 
 
 def card_for(tool_name: str, content: object) -> dict | None:

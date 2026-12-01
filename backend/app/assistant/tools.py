@@ -126,31 +126,33 @@ async def propose_trip(
     return _proposed(ctx, outcome, "propose_trip")
 
 
-async def propose_flight_change(
+async def propose_trip_update(
     ctx: RunContext[Deps],
     trip_id: int,
-    leg: Literal["outbound", "return"],
-    new_flight_offer_id: str,
+    item: Literal["outbound", "return", "hotel"],
+    new_offer_id: str,
     business_reason: str | None = None,
 ) -> dict:
-    """Propose replacing one flight of a booked trip. This does not change anything until the user confirms.
+    """Propose an update of a booked trip: it adds a flight or hotel the trip is missing, or replaces the one it has. This does not change anything until the user confirms.
 
-    Search flights first (search_flights) for the new day on the same route as
-    the flight being replaced, then use the new offer id exactly as it appears in
-    the results. Returns the same statuses as propose_trip: "proposed",
-    "needs_reason" or "blocked".
+    Search first, then use the new offer id exactly as it appears in the
+    results: search_flights for "outbound" (the trip's route) or "return" (the
+    reverse route), on the day the user wants; search_hotels for "hotel" (in the
+    trip's city, for nights between its flights). One item cannot be removed:
+    only the whole trip can be cancelled. Returns the same statuses as
+    propose_trip: "proposed", "needs_reason" or "blocked".
 
     Args:
         trip_id: Id of the trip, from the current state or get_my_trips.
-        leg: Which flight of the trip to replace: "outbound" or "return".
-        new_flight_offer_id: Id of the new flight offer, from search_flights.
-        business_reason: The user's own words on why an out-of-policy flight is needed. Only when asked for.
+        item: Which item of the trip to set: "outbound" or "return" flight, or "hotel".
+        new_offer_id: Id of the new offer: a flight id from search_flights, or a hotel id from search_hotels for "hotel".
+        business_reason: The user's own words on why an out-of-policy offer is needed. Only when asked for.
     """
     try:
-        outcome = ctx.deps.booking.propose_flight_change(ctx.deps.user_id, trip_id, leg, new_flight_offer_id, business_reason)
+        outcome = ctx.deps.booking.propose_trip_update(ctx.deps.user_id, trip_id, item, new_offer_id, business_reason)
     except BookingError as error:
         raise ModelRetry(str(error)) from error
-    return _proposed(ctx, outcome, "propose_flight_change")
+    return _proposed(ctx, outcome, "propose_trip_update")
 
 
 async def propose_trip_cancellation(ctx: RunContext[Deps], trip_id: int) -> dict:

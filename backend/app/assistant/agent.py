@@ -43,7 +43,7 @@ def build_agent(model: Model | str | None = None) -> Agent[Deps, str]:
         deps_type=Deps,
         instructions=_INSTRUCTIONS,
         tools=[
-            tools.search_flights, tools.search_hotels, tools.propose_trip, tools.propose_flight_change,
+            tools.search_flights, tools.search_hotels, tools.propose_trip, tools.propose_trip_update,
             tools.propose_trip_cancellation, tools.get_my_trips, tools.get_my_expenses,
         ],
         # How many times in a row a tool may reject the model's input before the turn fails.

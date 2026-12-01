@@ -50,7 +50,7 @@ def test_a_proposal_card_is_printed_as_one_line(tmp_path, capsys):
 def test_a_change_and_a_cancellation_card_say_what_confirm_does(tmp_path, capsys):
     booking, older, newer = booking_with_two_proposals(tmp_path)
     trip = booking.confirm(KEY, older).trip
-    change = booking.card(KEY, booking.propose_flight_change(KEY, trip.id, "outbound", booking.card(KEY, newer)["outbound"]["id"]).proposal.id)
+    change = booking.card(KEY, booking.propose_trip_update(KEY, trip.id, "outbound", booking.card(KEY, newer)["outbound"]["id"]).proposal.id)
     cancellation = booking.card(KEY, booking.propose_trip_cancellation(KEY, trip.id).proposal.id)
     for card in (change, cancellation):
         print_event(CardReady(tool_call_id="t1", card=card))
@@ -72,3 +72,20 @@ def test_trips_and_expenses_cards_are_printed_as_one_line_each(tmp_path, capsys)
     assert trips_line.index(codes[1]) < trips_line.index(codes[0])  # newest first
     assert "booked" in trips_line
     assert expenses_line.strip() == f"[expenses] 2 expenses, total €{expenses['total_cents'] // 100}"
+
+
+def test_an_addition_and_an_older_change_card_say_what_confirm_does(tmp_path, capsys):
+    booking, older, newer = booking_with_two_proposals(tmp_path)
+    trip = booking.confirm(KEY, older).trip
+    hotel = next(p.offer for p in Catalog(FallbackProvider()).hotels("Berlin", date(2026, 12, 7), date(2026, 12, 9)) if p.offer.total_cents < 30_000)
+    booking.remember_offers(KEY, [hotel])
+    addition = booking.card(KEY, booking.propose_trip_update(KEY, trip.id, "hotel", hotel.id).proposal.id)
+    change = booking.card(KEY, booking.propose_trip_update(KEY, trip.id, "outbound", booking.card(KEY, newer)["outbound"]["id"]).proposal.id)
+    # A card saved before trip updates names the flight it changes as changed_leg and previous_flight.
+    saved = {k: v for k, v in change.items() if k not in ("changed_item", "previous")}
+    for card in (addition, change, saved | {"changed_leg": "outbound", "previous_flight": change["previous"]}):
+        print_event(CardReady(tool_call_id="t1", card=card))
+    add_line, change_line, saved_line = capsys.readouterr().out.strip().split("\n")
+    assert f"add the hotel, new total €{addition['total_cents'] // 100} (price difference +€{hotel.total_cents // 100})" in add_line
+    assert add_line.endswith("type confirm to add")
+    assert saved_line == change_line and "change the outbound flight" in change_line

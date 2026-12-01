@@ -6,7 +6,7 @@ Money is always integer cents plus a currency code, never a float.
 from datetime import date, datetime
 from typing import Generic, Literal, TypeVar
 
-from pydantic import BaseModel, ConfigDict, computed_field, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, computed_field, model_validator
 
 Source = Literal["live", "fallback"]
 PickLabel = Literal["best_overall", "most_convenient", "cheapest", "alternative"]
@@ -99,19 +99,21 @@ class TripPlan(Frozen):
     hotel: HotelOffer | None = None
 
 
-class FlightChange(Frozen):
-    """Which flight of a trip a change replaces, and the flight it replaces."""
+class TripChange(Frozen):
+    """Which item of a booked trip an update sets, and the offer it replaces (None: the trip had none, so it is added)."""
 
-    leg: Literal["outbound", "return"]
-    previous: FlightOffer
+    # "leg": the name it was stored under when only a flight could be changed.
+    item: Literal["outbound", "return", "hotel"] = Field(validation_alias=AliasChoices("item", "leg"))
+    previous: FlightOffer | HotelOffer | None
 
 
 class Proposal(Frozen):
-    """What the model proposed and only the user can confirm: a new trip, a flight change or a trip's cancellation.
+    """What the model proposed and only the user can confirm: a new trip, an update of a trip or a trip's cancellation.
 
     "Expired" is computed from expires_at. `plan` is the trip as it will be
-    (for a cancellation: as it is), and `trip_id` the trip a change or a
-    cancellation acts on.
+    (for a cancellation: as it is), and `trip_id` the trip an update or a
+    cancellation acts on. An update of a trip (a flight or its hotel, added or
+    replaced) has the kind "flight_change": the stored table only allows that name.
     """
 
     id: str
@@ -128,7 +130,7 @@ class Proposal(Frozen):
     expires_at: datetime
     decided_at: datetime | None
     trip_id: int | None
-    change: FlightChange | None = None  # only for a flight change
+    change: TripChange | None = None  # only for an update of a trip
 
 
 class Trip(Frozen):

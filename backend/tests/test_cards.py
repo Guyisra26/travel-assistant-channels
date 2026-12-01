@@ -25,7 +25,7 @@ def test_a_result_that_is_not_a_list_has_no_card(content):
 PROPOSAL_CARD = {"kind": "trip_proposal", "proposal_id": "p1", "status": "pending"}
 
 
-PROPOSE_TOOLS = ["propose_trip", "propose_flight_change", "propose_trip_cancellation"]
+PROPOSE_TOOLS = ["propose_trip", "propose_trip_update", "propose_trip_cancellation"]
 
 
 @pytest.mark.parametrize("tool_name", PROPOSE_TOOLS)

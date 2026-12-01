@@ -48,13 +48,16 @@ CREATE TABLE IF NOT EXISTS offers_seen (
     PRIMARY KEY (user_id, offer_id)
 );
 
--- What the model proposed; only the user's confirm applies it: a new trip, a
--- flight change on a trip, or a trip's cancellation.
+-- What the model proposed; only the user's confirm applies it: a new trip, an
+-- update of a trip, or a trip's cancellation. An update (add or replace a flight
+-- or the hotel) has the kind 'flight_change': the name from when only a flight
+-- could change, kept because the CHECK below cannot change on an existing table.
 -- Times are UTC ISO strings of one fixed format, so they compare as text.
 -- "Expired" is not a status: it is a pending row past expires_at.
 -- trip_id: for a change or a cancellation, the trip it acts on (set when proposed);
 -- for a new trip, the trip it booked (set at confirm).
--- change_json: for a flight change only, {"leg": "outbound"|"return", "previous": <the replaced flight offer>}.
+-- change_json: for an update only, {"item": "outbound"|"return"|"hotel", "previous": <the replaced offer, or null when added>};
+-- rows saved before hotels and additions have {"leg": "outbound"|"return", "previous": <the replaced flight offer>}.
 CREATE TABLE IF NOT EXISTS proposals (
     id              TEXT    PRIMARY KEY,
     user_id         TEXT    NOT NULL,
