@@ -1,13 +1,19 @@
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 
+from app.domain.models import FlightOffer
+from app.services import airports
 from app.services.airports import UnknownLocation
 from app.services.catalog import Catalog
 from app.services.providers.fallback import FallbackProvider
 
 DAY = date(2026, 12, 7)
 OUT = date(2026, 12, 9)
+
+
+def codes(text: str) -> list[str]:
+    return [a.code for a in airports.resolve(text)]
 
 
 @pytest.fixture
@@ -39,16 +45,41 @@ def test_hotel_total_is_nightly_times_nights(catalog):
         assert p.offer.lat is not None
 
 
-def test_city_with_several_airports_searches_every_airport():
+def test_a_city_to_city_search_is_one_provider_call_with_every_airport_of_both():
     searched = []
 
     class Recording(FallbackProvider):
-        def search_flights(self, origin, destination, day):
-            searched.append((origin, destination))
-            return super().search_flights(origin, destination, day)
+        def search_flights(self, origins, destinations, day):
+            searched.append((sorted(origins), sorted(destinations)))
+            return super().search_flights(origins, destinations, day)
 
     Catalog(Recording()).flights("London", "Paris", DAY)
-    assert set(searched) == {(o, d) for o in ("LHR", "LGW", "STN", "LCY", "LTN", "SEN") for d in ("CDG", "ORY", "BVA", "LBG")}
+    assert searched == [(["LCY", "LGW", "LHR", "LTN", "SEN", "STN"], ["BVA", "CDG", "LBG", "ORY"])]
+
+
+def test_the_generated_inventory_flies_every_pair_of_airports_but_never_one_airport_to_itself():
+    offers = FallbackProvider().search_flights(["LHR", "LGW"], ["LHR", "CDG"], DAY)
+    assert {(o.origin, o.destination) for o in offers} == {("LHR", "CDG"), ("LGW", "LHR"), ("LGW", "CDG")}
+
+
+def test_the_shortest_trip_is_judged_by_its_duration_not_by_two_local_clocks():
+    def offer(id: str, arrive_hour: int, minutes: int, price_cents: int) -> FlightOffer:
+        return FlightOffer(
+            id=id, origin="NRT", destination="HNL", depart_at=datetime(2026, 12, 7, 21), arrive_at=datetime(2026, 12, 7, arrive_hour),
+            duration_minutes=minutes, airline="ANA", flight_number="NH 184", stops=0, cabin="economy",
+            price_cents=price_cents, currency="EUR", source="live",
+        )
+
+    class Live:
+        def search_flights(self, origins, destinations, day):
+            # Across the date line both "land before they leave"; here the clocks even say the opposite of the durations.
+            return [offer("FL-SLOW", 8, 480, 40_000), offer("FL-FAST", 10, 400, 50_000)]
+
+        def search_hotels(self, city, check_in, check_out):
+            return []
+
+    picks = Catalog(Live()).flights("Tokyo", "Honolulu", DAY)
+    assert {p.label: p.offer.id for p in picks} == {"best_overall": "FL-SLOW", "most_convenient": "FL-FAST"}
 
 
 def test_unknown_city_raises(catalog):
@@ -70,7 +101,7 @@ def test_every_generated_flight_lands_after_it_departs_in_naive_local_time():
     for city in [c for c in CITIES if c != "Tel Aviv"]:
         for origin, destination in (("Tel Aviv", city), (city, "Tel Aviv")):
             for day in DAYS:
-                for offer in FallbackProvider().search_flights(origin, destination, day):
+                for offer in FallbackProvider().search_flights(codes(origin), codes(destination), day):
                     assert offer.arrive_at > offer.depart_at
                     assert offer.depart_at.tzinfo is None and offer.arrive_at.tzinfo is None
 
@@ -122,16 +153,15 @@ def test_hotel_labels_are_true_of_all_offers(catalog, city):
 
 @pytest.mark.parametrize("destination", [c for c in CITIES if c != "Tel Aviv"])
 def test_flight_labels_are_true_of_all_offers(catalog, destination):
-    from app.services import airports
     for day in DAYS:
-        offers = [o for a in airports.resolve(destination) for o in FallbackProvider().search_flights("TLV", a.code, day)]
+        offers = FallbackProvider().search_flights(["TLV"], codes(destination), day)
         picks = catalog.flights("Tel Aviv", destination, day)
         lowest = min(o.price_cents for o in offers)
-        shortest = min((o.stops, o.arrive_at - o.depart_at) for o in offers)
+        shortest = min((o.stops, o.duration_minutes) for o in offers)
         best = picks[0]
         cheapest, convenient = _label(picks, "cheapest"), _label(picks, "most_convenient")
         assert cheapest is None or cheapest.offer.price_cents == lowest
-        assert convenient is None or (convenient.offer.stops, convenient.offer.arrive_at - convenient.offer.depart_at) == shortest
+        assert convenient is None or (convenient.offer.stops, convenient.offer.duration_minutes) == shortest
         assert cheapest is not None or "the lowest price" in best.reason
         assert convenient is not None or "the shortest trip" in best.reason
         # Nothing shown as "cheapest" costs more than another shown pick.

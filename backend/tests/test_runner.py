@@ -132,6 +132,16 @@ async def test_each_turn_may_search_once(tmp_path):
     assert second.cards[0]["picks"][0]["offer"]["destination"] == "TLV"
 
 
+@pytest.mark.parametrize(
+    "wrong", [{**FLIGHT_ARGS, "destination": "Atlantis"}, {**FLIGHT_ARGS, "destination": "TLV"}], ids=["unknown city", "same city"]
+)
+async def test_a_search_sent_back_for_its_input_can_be_corrected_in_the_same_turn(tmp_path, wrong):
+    script = scripted(ToolCallPart("search_flights", wrong), OUTBOUND, "Three picks.")
+    reply = await make_runner(tmp_path, script.model).run_turn("web:u1", "flights to Berlin on Dec 7")
+    assert reply == Reply("Three picks.", ok=True, cards=[{"kind": "flight_picks", "picks": flight_picks()}])
+    assert SECOND_SEARCH not in refusals_seen(script)  # the corrected search ran; the first one did not count
+
+
 async def test_tool_called_and_card_ready_carry_the_models_own_tool_call_id(tmp_path):
     runner = make_runner(tmp_path, scripted(ToolCallPart("search_flights", FLIGHT_ARGS), "Three picks.").model)
     seen = []
@@ -348,6 +358,35 @@ async def test_tools_run_on_the_event_loop_thread_so_the_database_is_never_used_
     reply = await runner.run_turn("slack:U1", "hotels in Berlin")
     assert reply.ok
     assert threads == [threading.get_ident()]
+
+
+async def test_a_flight_search_waits_for_its_provider_in_a_worker_thread_and_saves_its_offers_on_the_event_loop(tmp_path):
+    # A live search can take seconds: on the event loop it would freeze every other web and Slack user meanwhile.
+    import threading
+
+    threads = {}
+
+    class RecordingProvider(FallbackProvider):
+        def search_flights(self, origins, destinations, day):
+            threads["search"] = threading.get_ident()
+            return super().search_flights(origins, destinations, day)
+
+    class RecordingBooking(Booking):
+        def remember_offers(self, user_id, offers):
+            threads["save"] = threading.get_ident()
+            super().remember_offers(user_id, offers)
+
+    runner = Runner(
+        agent=build_agent(scripted(OUTBOUND, "done").model),
+        conversations=Conversations(connect(tmp_path / "t.db")),
+        catalog=Catalog(RecordingProvider()),
+        booking=RecordingBooking(Bookings(connect(tmp_path / "t.db")), now=lambda: datetime(2026, 11, 29, 10, tzinfo=UTC)),
+        today=lambda: date(2026, 11, 29),
+    )
+    reply = await runner.run_turn("slack:U1", "flights to Berlin on Dec 7")
+    assert reply.cards == [{"kind": "flight_picks", "picks": flight_picks()}]
+    assert threads["search"] != threading.get_ident()
+    assert threads["save"] == threading.get_ident()  # the database is only ever used from the event loop
 
 
 # How the channel shows results, and how the user confirms

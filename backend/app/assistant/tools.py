@@ -7,12 +7,15 @@ The model chooses the arguments, so they are checked here. A bad input is not a
 crash: raising ModelRetry sends the message back to the model, which then asks
 the user. Each message ends with what the model should do next.
 
-The tools are `async def` although they await nothing: a plain `def` tool is run
+The tools are `async def` although most await nothing: a plain `def` tool is run
 in a worker thread, and when the model calls two tools in one step, two threads
 would use the one SQLite connection at the same time. An async tool runs on the
 event loop's single thread, like everything else that touches the database.
+The one exception is search_flights' search itself, which touches no database:
+it waits for the flight provider in a worker thread.
 """
 
+import asyncio
 from datetime import date
 
 from pydantic_ai import ModelRetry, RunContext, ToolFailed
@@ -57,14 +60,20 @@ async def search_flights(ctx: RunContext[Deps], origin: str, destination: str, d
     """
     _refuse_second_search(ctx)
     _require_not_past("day", day, ctx.deps.today)
+    # Set before the await, with no await since the check above: of calls made at once, only the first gets past it.
+    ctx.deps.searched = True
     try:
         if airports.city_of(origin) == airports.city_of(destination):
             raise ModelRetry("Origin and destination are the same. Ask the user where they are travelling to.")
-        picks = ctx.deps.catalog.flights(origin, destination, day)
+        # In a worker thread: a live search takes seconds and must not freeze other users. Only the search: the database stays on this thread.
+        picks = await asyncio.to_thread(ctx.deps.catalog.flights, origin, destination, day)
+    # Input sent back is no search: the model may correct it and search again in this turn.
     except UnknownLocation as error:
+        ctx.deps.searched = False
         raise _unknown(error) from error
-    # No await since the check above: calls made at once share one event loop, so only the first gets here.
-    ctx.deps.searched = True
+    except ModelRetry:
+        ctx.deps.searched = False
+        raise
     ctx.deps.booking.remember_offers(ctx.deps.user_id, [pick.offer for pick in picks])
     booked = ctx.deps.booking.booked_offer_ids(ctx.deps.user_id)
     return [{**pick.model_dump(mode="json"), "policy": check_flight(pick.offer).model_dump(), "booked": pick.offer.id in booked} for pick in picks]

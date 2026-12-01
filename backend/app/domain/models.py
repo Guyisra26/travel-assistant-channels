@@ -6,7 +6,7 @@ Money is always integer cents plus a currency code, never a float.
 from datetime import date, datetime
 from typing import Generic, Literal, TypeVar
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, computed_field, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
 Source = Literal["live", "fallback"]
 PickLabel = Literal["best_overall", "most_convenient", "cheapest", "alternative"]
@@ -25,12 +25,23 @@ class Airport(Frozen):
     lng: float
 
 
+def _clock_minutes(data: dict) -> int:
+    """arrive_at minus depart_at: the duration when both times are on one clock, as in generated offers."""
+    depart, arrive = data["depart_at"], data["arrive_at"]
+    if (depart.tzinfo is None) != (arrive.tzinfo is None):
+        return 0  # they cannot be subtracted; the validator says why the offer is wrong
+    return int((arrive - depart).total_seconds() // 60)
+
+
 class FlightOffer(Frozen):
     id: str
     origin: str  # airport code
     destination: str  # airport code
+    # Each is the local time at its own airport, with no zone: what the traveller reads on the ticket.
     depart_at: datetime
     arrive_at: datetime
+    # Gate to gate. A live offer brings it (its two clocks may be in different zones); a stored row without it gets the clock difference.
+    duration_minutes: int = Field(default_factory=_clock_minutes)
     airline: str
     flight_number: str
     stops: int
@@ -44,16 +55,13 @@ class FlightOffer(Frozen):
         # Checked first: comparing a time that has a zone with one that has none raises TypeError, not a validation error.
         if (self.depart_at.tzinfo is None) != (self.arrive_at.tzinfo is None):
             raise ValueError("depart_at and arrive_at must both have a time zone or neither")
-        if self.arrive_at <= self.depart_at:
+        if self.source == "live":
+            # Two local clocks: a westbound flight may land at the same or an earlier time than it left.
+            if self.duration_minutes <= 0:
+                raise ValueError("duration_minutes must be positive")
+        elif self.arrive_at <= self.depart_at:
             raise ValueError("arrive_at must be after depart_at")
         return self
-
-    @computed_field
-    @property
-    def duration_minutes(self) -> int:
-        """arrive_at minus depart_at. Computed, so every dump shows it and no stored row needs it."""
-        # shortcut: assumes both times are on one clock (true of fallback offers); use zoned times once offers carry them.
-        return int((self.arrive_at - self.depart_at).total_seconds() // 60)
 
 
 class HotelOffer(Frozen):

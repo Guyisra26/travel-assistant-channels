@@ -19,4 +19,4 @@ class Deps:
     catalog: Catalog
     booking: Booking
     today: date
-    searched: bool = False  # a search found options in this turn; Deps is built per turn, so the search tools allow one per turn
+    searched: bool = False  # a search ran or is running in this turn; Deps is built per turn, so the search tools allow one per turn

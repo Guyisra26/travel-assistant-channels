@@ -80,17 +80,11 @@ class Catalog:
 
     def flights(self, origin_text: str, destination_text: str, day: date) -> list[Pick[FlightOffer]]:
         origins, destinations = airports.resolve(origin_text), airports.resolve(destination_text)
-        offers = [
-            offer
-            for a in origins
-            for b in destinations
-            if a.code != b.code
-            for offer in self._provider.search_flights(a.code, b.code, day)
-        ]
+        offers = self._provider.search_flights([a.code for a in origins], [b.code for b in destinations], day)
         return _three_picks(
             offers,
             price=lambda o: o.price_cents,
-            convenience=lambda o: (o.stops, o.arrive_at - o.depart_at),
+            convenience=lambda o: (o.stops, o.duration_minutes),
             reasons={
                 "best_overall": lambda o, cheap, conv: (
                     "Best balance of price and travel time." + _also(cheap, conv, "the shortest trip")

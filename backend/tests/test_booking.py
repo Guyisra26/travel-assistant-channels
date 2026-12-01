@@ -326,7 +326,7 @@ def test_confirm_uses_the_snapshot_not_a_new_search(tmp_path, clock):
     class Provider:
         price = 21_000
 
-        def search_flights(self, origin, destination, day):
+        def search_flights(self, origins, destinations, day):
             return [flight("FL-LIVE", self.price)]
 
         def search_hotels(self, city, check_in, check_out):

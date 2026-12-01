@@ -37,7 +37,11 @@ def _distance_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
 
 
 class FallbackProvider:
-    def search_flights(self, origin: str, destination: str, day: date) -> list[FlightOffer]:
+    def search_flights(self, origins: list[str], destinations: list[str], day: date) -> list[FlightOffer]:
+        return [offer for a in origins for b in destinations if a != b for offer in self._flights(a, b, day)]
+
+    def _flights(self, origin: str, destination: str, day: date) -> list[FlightOffer]:
+        """Flights between two airport codes on one day."""
         a, b = airports.resolve(origin)[0], airports.resolve(destination)[0]
         rng = _rng("flights", a.code, b.code, day.isoformat())
         distance = _distance_km(a.lat, a.lng, b.lat, b.lng)
