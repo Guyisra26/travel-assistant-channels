@@ -324,7 +324,9 @@ def test_an_update_of_several_items_shows_each_new_item_what_it_replaces_and_one
     [actions] = actions_blocks(blocks)
     assert [e["text"]["text"] for e in actions["elements"]] == ["Confirm change", "Cancel"]
     shown = rendered(blocks)
-    assert f"Update trip {trip.confirmation_code}" in shown and f"trip {trip.id}" not in shown
+    assert f"Update trip {trip.confirmation_code}" in shown
+    # The random code is taken out first: one that starts with the trip's id ("1AB2CD") would read as "trip 1".
+    assert f"trip {trip.id}" not in shown.replace(trip.confirmation_code, "")
     assert f"*New flight* · {new_out.airline} {new_out.flight_number}" in shown and f"was: {old_out.airline} {old_out.flight_number}" in shown
     assert f"*New hotel* · {new_hotel.name}" in shown and f"was: {old_hotel.name}" in shown
     difference = new_out.price_cents - old_out.price_cents + new_hotel.total_cents - old_hotel.total_cents
