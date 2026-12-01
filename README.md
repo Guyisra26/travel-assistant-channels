@@ -177,6 +177,7 @@ Tests are focused on these paths: `test_runner.py` (failed turn, timeout, rate l
 - Manager review is a status; there is no manager side.
 - The rate limit is per conversation, not per IP.
 - Flight times without a time zone are read as UTC.
+- Every update of a booked trip is stored under the older kind name `flight_change`; the changed item (outbound, return, hotel) is a separate field. Renaming it needs a migration of the live table.
 
 ## What I would improve
 
