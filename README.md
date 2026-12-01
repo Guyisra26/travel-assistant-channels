@@ -231,7 +231,7 @@ Throughout development, I focused on the following engineering principles:
 
 I followed a design-first, incremental development approach, starting with the assistant core in a terminal before introducing persistence, the web interface, deployment, Slack, and booking operations.
 
-Claude Code wrote most of the code from briefs I gave it, and separate sessions reviewed it. I reviewed architectural decisions, ran automated tests, evaluated the real model, and exercised the application manually to validate both technical correctness and user experience.
+Claude Code assisted with implementation and code review through separate sessions. I reviewed architectural decisions, ran automated tests, evaluated the real model, and exercised the application manually to validate both technical correctness and user experience.
 
 The decisions that shaped the product were mine: the model proposes and only the user's click books; a travel policy in code with a soft and a hard level; a booked trip as three slots (outbound, return, hotel) that an update fills or replaces; and one proposal for a change that moves several of them.
 
