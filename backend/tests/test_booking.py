@@ -1205,3 +1205,25 @@ def test_every_time_the_booking_code_saves_has_one_fixed_format(booking, store):
     }
     saved = [row[0] for table, names in columns.items() for name in names for row in store._conn.execute(f"SELECT {name} FROM {table}")]
     assert len(saved) > 10 and all(fixed.fullmatch(moment) for moment in saved), saved
+
+
+def test_replacing_the_only_out_of_policy_item_takes_the_trip_out_of_manager_review(booking):
+    trip = book(booking, flight_offer_id=OUT.id, return_flight_offer_id=BACK.id, hotel_offer_id=PRICEY_HOTEL.id, business_reason="Conference hotel")
+    assert trip.status == "sent_for_review"
+    done = booking.confirm(ALICE, booking.propose_trip_update(ALICE, trip.id, hotel_offer_id=HOTEL.id).proposal.id)
+    assert done.trip.status == "booked"  # nothing on the trip breaks the policy any more
+
+
+def test_an_in_policy_update_keeps_a_trip_in_review_while_another_item_is_out_of_policy(booking):
+    trip = book(booking, flight_offer_id=OUT.id, return_flight_offer_id=BACK.id, hotel_offer_id=PRICEY_HOTEL.id, business_reason="Conference hotel")
+    done = booking.confirm(ALICE, booking.propose_trip_update(ALICE, trip.id, outbound_offer_id=CHEAPER_OUT.id).proposal.id)
+    assert done.trip.status == "sent_for_review"  # the hotel is still over the cap
+
+
+def test_a_new_update_of_a_trip_replaces_its_older_pending_update_but_not_its_pending_cancellation(booking, store):
+    trip = book(booking, flight_offer_id=OUT.id, return_flight_offer_id=BACK.id, hotel_offer_id=HOTEL.id)
+    cancellation = booking.propose_trip_cancellation(ALICE, trip.id).proposal
+    first = booking.propose_trip_update(ALICE, trip.id, hotel_offer_id=OTHER_HOTEL.id).proposal
+    second = booking.propose_trip_update(ALICE, trip.id, hotel_offer_id=OTHER_HOTEL.id).proposal
+    assert sorted(row["id"] for row in store.pending_proposals(ALICE)) == sorted([cancellation.id, second.id])
+    assert booking.card(ALICE, first.id)["status"] == "cancelled"

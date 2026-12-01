@@ -392,11 +392,13 @@ class Booking:
         # Not _check_trip: its "already departed" and "check-in in the past" rules would block changing the return mid-trip.
         _check_order(plan, lambda *clashing: _update_advice(trip, new, clashing))
         olds = [change.previous for change in changes if change.previous]
+        # An older pending update of this trip is replaced, so the user never has two cards that both say Confirm.
+        older = [p.id for p in map(_proposal, self._store.pending_proposals(user_id)) if p.kind == "flight_change" and p.trip_id == trip.id]
         return self._propose(
             user_id, "flight_change", plan,
             trip.total_cents - sum(map(_price, olds)) + sum(map(_price, new.values())), trip.currency,
             [check_hotel(offer) if item == "hotel" else check_flight(offer) for item, offer in new.items()], business_reason,
-            until=min(map(_until, [*olds, *new.values()])), trip_id=trip.id, changes=changes,
+            until=min(map(_until, [*olds, *new.values()])), trip_id=trip.id, changes=changes, replaces=older,
         )
 
     def propose_trip_cancellation(self, user_id: str, trip_id: int) -> ProposeOutcome:
@@ -436,7 +438,10 @@ class Booking:
             if proposal.kind == "trip_cancellation":
                 status, lines = "cancelled", [("Refund: trip cancelled", _difference(proposal))]
             else:
-                status = "sent_for_review" if proposal.requires_review else trip.status
+                # From the whole trip as it will be, not only the new items: replacing the one item over the cap ends the review.
+                plan = proposal.plan
+                over = [check_flight(f).level for f in (plan.outbound, plan.return_flight) if f] + ([check_hotel(plan.hotel).level] if plan.hotel else [])
+                status = "sent_for_review" if proposal.requires_review or any(level != "ok" for level in over) else "booked"
                 # One expense line per item it changes, so each reads as today's single change does.
                 lines = [(_update_expense(proposal.plan, c), _change_difference(proposal.plan, c)) for c in proposal.changes]
             applied = self._store.apply(
