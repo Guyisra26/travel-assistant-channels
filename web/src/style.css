@@ -18,6 +18,8 @@
 
 /* Composer grows with what is typed, between one and eight lines (progressive: fixed height elsewhere). */
 .composer { field-sizing: content; min-block-size: 1lh; max-block-size: 8lh; }
+/* iOS Safari zooms into a field under 16px when it gets focus and stays zoomed, so the page pans sideways. */
+@media (pointer: coarse) { .composer { font-size: 16px; } }
 
 /* A small ring that turns while a turn runs. The only motion on the page. */
 .spinner {

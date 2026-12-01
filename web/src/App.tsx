@@ -131,7 +131,8 @@ export default function App() {
         </button>
       </header>
 
-      <div ref={scroller} className="relative flex-1 overflow-y-auto px-4 py-6">
+      {/* break-words: a long link or word wraps instead of making the conversation pan sideways. */}
+      <div ref={scroller} className="relative flex-1 overflow-y-auto break-words px-4 py-6">
         {state.hasMore ? (
           <div className="mb-6 text-center">
             <button type="button" onClick={loadEarlier} disabled={loadingEarlier} className="text-sm font-medium text-route underline-offset-4 hover:underline disabled:opacity-40">
