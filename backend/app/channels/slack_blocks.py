@@ -10,7 +10,8 @@ cannot ping anyone.
 
 Each pick of a live reply carries a Choose button. Its value is the sentence a
 click sends as the user's message, the one the web's button sends; once the
-conversation has moved on, a redraw shows the picks without buttons.
+conversation has moved on, a redraw shows the picks without buttons. A pick
+already on the user's trip has no button, only a note.
 
 A pending proposal (a new trip, an update of a trip or a trip's cancellation)
 carries Confirm and Cancel buttons. A click comes back to /slack/events with
@@ -28,6 +29,7 @@ from app.services.booking import SIMULATED_BY_KIND
 MARKDOWN_LIMIT = 12_000
 CUT_NOTE = "\n\n… (The rest of this reply is too long for one Slack message.)"
 SAMPLE_DATA_NOTE = "Sample data, not live prices."
+ON_TRIP_NOTE = "On your trip."
 
 LABELS = {
     "best_overall": "Best overall",
@@ -112,12 +114,13 @@ def _picks(card: dict, choosable: bool) -> list[dict]:
     blocks = [_header(title(card["picks"][0]["offer"]))]
     for pick in card["picks"]:
         section = _section(f"*{LABELS[pick['label']]}*\n{describe(pick['offer'])}")
-        if choosable:
+        on_trip = [ON_TRIP_NOTE] if pick.get("booked") else []  # absent from cards saved before picks were marked
+        if choosable and not on_trip:
             section["accessory"] = {"type": "button", "action_id": PICK_ACTION, "text": {"type": "plain_text", "text": "Choose"},
                                     "value": choice(pick["offer"])[:VALUE_LIMIT]}
         policy = pick.get("policy")  # absent from cards saved before picks carried their policy
         notes = [f"{POLICY_NOTE[policy['level']]} {policy['message']}"] if policy and policy["level"] != "ok" else []
-        blocks += [{"type": "divider"}, section, _context(pick["reason"], *notes)]
+        blocks += [{"type": "divider"}, section, _context(pick["reason"], *on_trip, *notes)]
     if any(pick["offer"]["source"] == "fallback" for pick in card["picks"]):
         blocks.append(_context(SAMPLE_DATA_NOTE))
     return blocks

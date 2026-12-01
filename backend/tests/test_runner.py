@@ -22,17 +22,17 @@ ATLANTIS = {**HOTEL_ARGS, "city": "Atlantis"}
 
 
 def flight_picks() -> list[dict]:
-    """What search_flights returns for FLIGHT_ARGS: the catalog's own picks, dumped as the tool dumps them."""
+    """What search_flights returns for FLIGHT_ARGS: the catalog's own picks, dumped as the tool dumps them, for a user with no trips."""
     picks = Catalog(FallbackProvider()).flights("Tel Aviv", "Berlin", date(2026, 12, 7))
     assert picks  # otherwise comparing with them proves nothing
-    return [{**pick.model_dump(mode="json"), "policy": check_flight(pick.offer).model_dump()} for pick in picks]
+    return [{**pick.model_dump(mode="json"), "policy": check_flight(pick.offer).model_dump(), "booked": False} for pick in picks]
 
 
 def hotel_picks() -> list[dict]:
     """What search_hotels returns for HOTEL_ARGS."""
     picks = Catalog(FallbackProvider()).hotels("Berlin", date(2026, 12, 7), date(2026, 12, 9))
     assert picks
-    return [{**pick.model_dump(mode="json"), "policy": check_hotel(pick.offer).model_dump()} for pick in picks]
+    return [{**pick.model_dump(mode="json"), "policy": check_hotel(pick.offer).model_dump(), "booked": False} for pick in picks]
 
 
 def make_runner(tmp_path, model, **options) -> Runner:

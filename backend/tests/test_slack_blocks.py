@@ -72,6 +72,14 @@ def test_a_flight_card_is_a_header_then_each_pick_after_a_divider_with_a_choose_
         assert f"{pick['offer']['airline']} {pick['offer']['flight_number']}" in button["value"]
 
 
+def test_a_pick_already_on_the_users_trip_has_no_choose_button_and_says_so():
+    card = flight_card()  # picks saved before they were marked have no "booked": each keeps its button
+    card["picks"][0]["booked"] = True
+    blocks = blocks_for_reply("x", [card])
+    assert "accessory" not in blocks[3] and len(choose_buttons(blocks)) == len(card["picks"]) - 1
+    assert blocks[4]["elements"][1:] == [{"type": "plain_text", "text": "On your trip."}]
+
+
 def test_a_flight_with_several_stops_says_how_many():
     card = flight_card()
     card["picks"][0]["offer"]["stops"] = 2

@@ -5,7 +5,7 @@ from pydantic_ai.messages import RetryPromptPart, ToolCallPart, ToolReturnPart
 
 from app.assistant.agent import build_agent
 from app.assistant.deps import Deps
-from app.domain.models import FlightOffer, HotelOffer
+from app.domain.models import FlightOffer, HotelOffer, Trip
 from app.domain.policy import check_flight, check_hotel
 from app.services.booking import Booking
 from app.services.catalog import Catalog
@@ -85,7 +85,7 @@ async def test_the_instructions_say_how_to_change_or_add_to_a_trip():
     assert "propose_trip_update" in text and "propose_flight_change" not in text
     assert "separate" in text and "whole trip" in text
     assert "One search per message" in text
-    assert "ONE propose_trip_update" in text and "half-updated" in text
+    assert "ONE propose_trip_update" in text and "half-updated" in text and '"booked": true' in text
 
 
 @pytest.mark.parametrize(
@@ -132,7 +132,7 @@ async def test_each_pick_carries_the_policy_code_decided():
         for call in (flights, HOTELS_BERLIN)
     ]
     for pick in flight_picks:
-        assert set(pick) == {"label", "reason", "offer", "policy"}
+        assert set(pick) == {"label", "reason", "offer", "policy", "booked"}
         assert pick["policy"] == check_flight(FlightOffer.model_validate(pick["offer"])).model_dump()
     for pick in hotel_picks:
         assert pick["policy"] == check_hotel(HotelOffer.model_validate(pick["offer"])).model_dump()
@@ -155,6 +155,30 @@ async def test_searched_offers_can_be_proposed_and_nothing_is_booked():
     card = returned["proposal"]
     assert (card["kind"], card["status"], card["hotel"]["id"]) == ("trip_proposal", "pending", hotel_id)
     assert booking.state_for("u1").startswith("Pending proposals")  # a proposal, and no trip
+
+
+async def test_a_pick_already_on_one_of_the_users_trips_is_marked_booked_and_no_other_is():
+    booking = Booking(Bookings(connect(":memory:")), now=lambda: NOW)
+    flights = [p.offer for p in Catalog(FallbackProvider()).flights("Tel Aviv", "Berlin", date(2026, 12, 7))]
+    hotels = [p.offer for p in Catalog(FallbackProvider()).hotels("Berlin", date(2026, 12, 7), date(2026, 12, 9))]
+    flight, hotel = (next(o for o in offers if check(o).level == "ok") for offers, check in ((flights, check_flight), (hotels, check_hotel)))
+    searches = (ToolCallPart("search_flights", {"origin": "Tel Aviv", "destination": "Berlin", "day": "2026-12-07"}), HOTELS_BERLIN)
+
+    async def marked() -> list[list[bool]]:  # one search per turn, so one run each
+        runs = [await build_agent(scripted(call, "done").model).run("search", deps=deps(booking)) for call in searches]
+        return [[p["booked"] for p in tool_returns(run)[0].content] for run in runs]
+
+    def book(user: str) -> Trip:
+        booking.remember_offers(user, [flight, hotel])
+        return booking.confirm(user, booking.propose_trip(user, flight_offer_id=flight.id, hotel_offer_id=hotel.id).proposal.id).trip
+
+    nothing = [[False] * len(flights), [False] * len(hotels)]
+    book("u2")
+    assert await marked() == nothing  # another user's trip is not this user's
+    trip = book("u1")
+    assert await marked() == [[o.id == flight.id for o in flights], [o.id == hotel.id for o in hotels]]
+    booking.confirm("u1", booking.propose_trip_cancellation("u1", trip.id).proposal.id)
+    assert await marked() == nothing  # a cancelled trip has nothing on it
 
 
 async def test_an_out_of_policy_proposal_asks_for_a_reason_or_is_blocked():

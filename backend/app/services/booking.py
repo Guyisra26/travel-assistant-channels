@@ -551,6 +551,13 @@ class Booking:
         total = sum(e["amount_cents"] for e in expenses) if currency else 0
         return {"expenses": expenses, "total_cents": total, "currency": currency}
 
+    def booked_offer_ids(self, user_id: str) -> set[str]:
+        """The ids of the offers on this user's trips that are not cancelled, so a search can mark what they already have."""
+        return {
+            offer.id for trip in map(_trip, self._store.trips(user_id)) if trip.status != "cancelled"
+            for offer in (trip.plan.outbound, trip.plan.return_flight, trip.plan.hotel) if offer
+        }
+
     def newest_pending(self, user_id: str) -> str | None:
         """The id of this user's newest proposal still pending in the table, or None."""
         rows = self._store.pending_proposals(user_id)

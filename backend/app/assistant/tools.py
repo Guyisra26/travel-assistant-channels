@@ -50,6 +50,8 @@ def _require_not_past(field: str, day: date, today: date) -> None:
 async def search_flights(ctx: RunContext[Deps], origin: str, destination: str, day: date) -> list[dict]:
     """Search one-way flights on one day. Returns up to three labelled picks, each with a reason and its travel policy result.
 
+    A pick with "booked": true is already on one of the user's trips.
+
     Args:
         origin: City name or airport code the traveller leaves from, e.g. "Tel Aviv" or "TLV".
         destination: City name or airport code the traveller flies to.
@@ -66,11 +68,14 @@ async def search_flights(ctx: RunContext[Deps], origin: str, destination: str, d
     # No await since the check above: calls made at once share one event loop, so only the first gets here.
     ctx.deps.searched = True
     ctx.deps.booking.remember_offers(ctx.deps.user_id, [pick.offer for pick in picks])
-    return [{**pick.model_dump(mode="json"), "policy": check_flight(pick.offer).model_dump()} for pick in picks]
+    booked = ctx.deps.booking.booked_offer_ids(ctx.deps.user_id)
+    return [{**pick.model_dump(mode="json"), "policy": check_flight(pick.offer).model_dump(), "booked": pick.offer.id in booked} for pick in picks]
 
 
 async def search_hotels(ctx: RunContext[Deps], city: str, check_in: date, check_out: date) -> list[dict]:
     """Search hotels in a city for a stay. Returns up to three labelled picks, each with a reason and its travel policy result.
+
+    A pick with "booked": true is already on one of the user's trips.
 
     Args:
         city: City name or airport code of the destination, e.g. "Berlin".
@@ -90,7 +95,8 @@ async def search_hotels(ctx: RunContext[Deps], city: str, check_in: date, check_
     # No await since the check above: calls made at once share one event loop, so only the first gets here.
     ctx.deps.searched = True
     ctx.deps.booking.remember_offers(ctx.deps.user_id, [pick.offer for pick in picks])
-    return [{**pick.model_dump(mode="json"), "policy": check_hotel(pick.offer).model_dump()} for pick in picks]
+    booked = ctx.deps.booking.booked_offer_ids(ctx.deps.user_id)
+    return [{**pick.model_dump(mode="json"), "policy": check_hotel(pick.offer).model_dump(), "booked": pick.offer.id in booked} for pick in picks]
 
 
 async def propose_trip(
