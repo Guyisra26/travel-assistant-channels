@@ -409,7 +409,6 @@ function ProposalCard({ proposal: p, onDecide, disabled }: { proposal: TripPropo
   const words = WORDING[kind];
   const sample = [p.outbound, p.return_flight, p.hotel, p.previous_flight].some((offer) => offer?.source === 'fallback');
   const closed = status === 'cancelled' || status === 'expired';
-  const eyebrow = `${words.eyebrow}${kind !== 'trip' && p.trip_id != null ? `, trip ${p.trip_id}` : ''}`;
   const refund = p.difference_cents != null ? -p.difference_cents : p.total_cents;
 
   async function decide(action: 'confirm' | 'cancel') {
@@ -424,7 +423,7 @@ function ProposalCard({ proposal: p, onDecide, disabled }: { proposal: TripPropo
         <header className="border-b border-rule px-4 pb-3 pt-3">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <p className="text-xs text-muted">{eyebrow}</p>
+              <p className="text-xs text-muted">{words.eyebrow}</p>
               {p.title ? <h3 className="font-medium">{p.title}</h3> : null}
               {p.dates ? <p className="text-xs text-muted">{p.dates}</p> : null}
             </div>
@@ -594,14 +593,14 @@ function TripsCard({ trips }: { trips: Trip[] }) {
             <li key={t.id} className={`px-4 py-3 ${cancelled ? 'bg-paper' : ''}`}>
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="font-medium">{t.title ?? `Trip ${t.id}`}</p>
+                  <p className="font-medium">{t.title ?? 'Trip'}</p>
                   {t.dates ? <p className="text-xs text-muted">{t.dates}</p> : null}
                 </div>
                 <StatusChip chip={tripChip(t.status)} />
               </div>
               <div className="mt-1 flex items-baseline justify-between gap-3">
                 <p className="text-xs text-muted">
-                  Trip {t.id}, confirmation <span className="font-mono text-ink">{t.confirmation_code}</span>
+                  Confirmation <span className="font-mono text-ink">{t.confirmation_code}</span>
                 </p>
                 <span className={`${HERO_PRICE} ${cancelled ? 'text-muted line-through' : ''}`}>{formatMoney(t.total_cents, t.currency)}</span>
               </div>
@@ -632,7 +631,6 @@ function ExpensesCard({ expenses, totalCents, currency }: { expenses: Expense[];
             <tr>
               <th scope="col" className="py-2 pr-3 font-normal">Date</th>
               <th scope="col" className="py-2 pr-3 font-normal">Description</th>
-              <th scope="col" className="py-2 pr-3 font-normal">Trip</th>
               <th scope="col" className="py-2 text-right font-normal">Amount</th>
             </tr>
           </thead>
@@ -641,7 +639,6 @@ function ExpensesCard({ expenses, totalCents, currency }: { expenses: Expense[];
               <tr key={e.id}>
                 <td className="whitespace-nowrap py-2 pr-3 text-xs text-muted">{shortDate(e.created_at)}</td>
                 <td className="py-2 pr-3">{e.description}</td>
-                <td className="py-2 pr-3 text-xs text-muted">{e.trip_id}</td>
                 <td className={`whitespace-nowrap py-2 text-right tabular-nums ${e.amount_cents < 0 ? 'text-success' : ''}`}>{formatMoney(e.amount_cents, e.currency)}</td>
               </tr>
             ))}
@@ -649,7 +646,7 @@ function ExpensesCard({ expenses, totalCents, currency }: { expenses: Expense[];
           {currency ? (
             <tfoot className="border-t border-ink/30">
               <tr>
-                <th scope="row" colSpan={3} className="py-2 text-left font-medium">Total</th>
+                <th scope="row" colSpan={2} className="py-2 text-left font-medium">Total</th>
                 <td className={`py-2 text-right ${HERO_PRICE}`}>{formatMoney(totalCents, currency)}</td>
               </tr>
             </tfoot>

@@ -59,7 +59,8 @@ describe('CardView', () => {
 
   it('shows the replaced flight and the signed fare difference for a change', () => {
     const html = render(proposal({ proposal_kind: 'flight_change', trip_id: 3, changed_leg: 'outbound', difference_cents: 4000, previous_flight: flight('f0', 'LY2373', 26000) }));
-    expect(html).toContain('Flight change, trip 3');
+    expect(html).toContain('Flight change');
+    expect(html).not.toMatch(/trip 3/i); // the id is internal: the model's, never the user's
     expect(html).toContain('LY2373');
     expect(html).toContain('+€40');
     expect(html).toContain('Confirm change');
@@ -94,6 +95,16 @@ describe('CardView', () => {
   it('marks a cancelled trip in the trips card', () => {
     const trip = { id: 3, status: 'cancelled', confirmation_code: 'RM18ZQ', total_cents: 61100, currency: 'EUR', created_at: '2026-11-29T18:00:00+00:00', outbound: null, return_flight: null, hotel: null };
     expect(render({ kind: 'trips', trips: [trip] })).toContain('Cancelled');
+  });
+
+  it('names a trip by its route and confirmation code, never by its internal id', () => {
+    const trip = { id: 3, status: 'booked', confirmation_code: 'RM18ZQ', total_cents: 61100, currency: 'EUR', created_at: '2026-11-29T18:00:00+00:00', outbound: null, return_flight: null, hotel: null };
+    const html = render({ kind: 'trips', trips: [{ ...trip, title: 'Tel Aviv to Berlin' }, { ...trip, id: 4 }] });
+    expect(html).toContain('Tel Aviv to Berlin');
+    expect(html).toContain('RM18ZQ');
+    expect(html).not.toMatch(/trip [34]/i);
+    const expenses = render({ kind: 'expenses', expenses: [{ ...expense(1, 'EUR'), trip_id: 3 }], total_cents: 10000, currency: 'EUR' });
+    expect(expenses).not.toMatch(/>3</);
   });
 
   it('shows nothing for a card kind it does not know', () => {

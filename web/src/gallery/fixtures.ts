@@ -215,7 +215,7 @@ export const expenses: Card = {
     expense({ id: 2, description: 'El Al LY 2372, BER to TLV', amount_cents: 26900 }),
     expense({ id: 3, description: 'Motel One Berlin-Alexanderplatz, 3 nights', amount_cents: 35700 }),
     expense({ id: 4, trip_id: 5, description: 'Air France AF 1621, TLV to CDG', amount_cents: 32100, created_at: '2026-11-27T09:00:00+00:00' }),
-    expense({ id: 5, trip_id: 5, description: 'Refund: trip 5 cancelled', amount_cents: -32100, created_at: '2026-11-28T09:00:00+00:00' }),
+    expense({ id: 5, trip_id: 5, description: 'Refund: trip cancelled', amount_cents: -32100, created_at: '2026-11-28T09:00:00+00:00' }),
   ],
   total_cents: 91000,
   currency: 'EUR',
