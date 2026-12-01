@@ -1,6 +1,6 @@
 # Backend
 
-Milestones 0-2: the agent core and its memory, in a terminal and over HTTP.
+The server: the agent, its tools, the booking rules and the three channels (terminal, web, Slack). The project's main document is the [README at the root](../README.md).
 
 ```bash
 cd backend
@@ -13,7 +13,7 @@ uv run python -m app.chat --user dana   # talk to the agent; each --user has the
 Layout: `app/domain` (data types), `app/services` (search), `app/assistant` (the agent and its tools),
 `app/storage` (SQLite), `app/chat.py` (terminal channel), `app/channels/web.py` (web channel),
 `app/channels/slack.py` and `slack_blocks.py` (Slack channel), `app/bootstrap.py` (wiring).
-Dependencies point one way: `assistant -> services -> domain`.
+Dependencies point one way: `channels -> assistant -> services -> domain`; `tests/test_layers.py` checks it.
 
 ## Web server
 
@@ -29,7 +29,9 @@ Each browser gets a random id in an HttpOnly `uid` cookie; its conversation key 
 |---|---|
 | `GET /api/health` | `{"status": "ok"}` |
 | `GET /api/history?limit=30&before=<id>` | One page of this browser's messages, oldest first, with `has_more`. `limit` is 1-100; pass the oldest id of a page as `before` to get the page before it. |
-| `POST /api/conversation/new` | 204. The model forgets the conversation so far; the history shown is kept. |
+| `POST /api/conversation/new` | 204. The model forgets the conversation so far, and the history shows only what comes next. Nothing is deleted, and booked trips stay. |
+| `POST /api/proposals/{id}/confirm` | Books, changes or cancels what this browser's proposal says, by code alone (no model). Returns the card as it is now and, the first time, the message to show. 409 with the card when the proposal was cancelled or expired; 404 for an id that is not this browser's. |
+| `POST /api/proposals/{id}/cancel` | Drops this browser's pending proposal. Same answers as confirm. |
 | `POST /api/chat` | Body: an AG-UI `RunAgentInput`; only the text of the last (user) message is used, at most 4000 characters. Answers with AG-UI events over `text/event-stream`. |
 
 ## Slack

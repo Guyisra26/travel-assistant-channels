@@ -10,6 +10,28 @@ Every booking is simulated. Nothing is purchased, and every confirmation says so
 | Slack | a real Slack app, "Travel Assistant", in a demo workspace; shown in the video |
 | Demo video | [docs/demo/demo.mp4](docs/demo/demo.mp4) (3:20, no sound; captions on screen) |
 
+## How this maps to the assignment
+
+| The brief asks for | Where it is |
+|---|---|
+| A real messaging integration, with an explained conversation model | Slack over the Events API: [Conversation model](#conversation-model), `backend/app/channels/slack.py` |
+| A React and TypeScript web chat with history and loading, success and error states | `web/src/`; the states are in `chat.ts`, and the video shows the error and the recovery |
+| A shared backend, channel code separate from assistant logic | [Architecture](#architecture); the import direction is enforced by `tests/test_layers.py` |
+| Follow-ups, and users kept apart | [Conversation model](#conversation-model) |
+| Storage limits, documented | [Storage](#storage) |
+| An LLM with at least one tool | seven tools: [The model's tools](#the-models-tools) |
+| Graceful failures and focused tests | [Failure handling](#failure-handling): isolation, follow-up context, failed turns and duplicate Slack events each have tests |
+| Setup, architecture, decisions, limitations, what I would improve | the sections of this file |
+| `.env.example`, a working link, a demo video | `.env.example`, the links above, [Demo video](#demo-video) |
+
+Nice-to-haves, chosen on purpose:
+
+- **Clear action confirmation** is the centre of the design: a proposal card previews the trip, its total and its policy result; only the user's Confirm books it; a proposed, a booked, a cancelled and an expired proposal each look different. To edit, the user asks for a change and gets a new proposal.
+- **Channel-native interactions**: cards and buttons on the web and in Slack (Block Kit), with the reply text as the fallback when Slack refuses the blocks.
+- **Progress**: "Searching flights…" while a tool runs, on both channels. A running turn cannot be cancelled by the user; it ends by itself after 90 seconds at most.
+
+Not built: linking one person's web and Slack conversations (optional in the brief; see [What I would improve](#what-i-would-improve)).
+
 ## The one rule everything follows
 
 > The model reads and judges. The code decides and remembers.
@@ -17,6 +39,19 @@ Every booking is simulated. Nothing is purchased, and every confirmation says so
 - The model (Claude, through Pydantic AI) understands the message, chooses a tool and writes the reply.
 - The code owns everything that must be exact: prices, policy, what is booked, who the user is.
 - The model has no tool that books. It can only *propose*. A booking happens when the user presses Confirm, and that click goes to code and never passes through the model.
+
+What that buys, and where it stops:
+
+| Guaranteed by code, whatever the model says | Only asked of the model, in the prompt |
+|---|---|
+| nothing is booked, changed or cancelled without the user's click | the order of the steps (outbound, return, hotel, then propose) |
+| a proposal uses only offers a search showed to this user | which step the user is on, and which offers they chose so far |
+| every price and time on a card comes from a tool result | not repeating a price or a time in the reply text |
+| a trip makes sense (return after outbound, hotel in the city and inside the dates, nothing in the past) and passes the policy | not saying "booked" before it is (the real state is given to the model on every turn) |
+| one search per message | keeping the picks' order, labels and reasons |
+| the user is the one the channel identified, never one the model names | |
+
+The right-hand column is the honest limit of this design. The first improvement below moves its first two rows to the left.
 
 ## How one message travels
 
@@ -135,6 +170,19 @@ On every turn the model also receives today's date, a note about the channel (ca
 
 A tool result becomes a card (plain data) in `cards.py`. The web draws it with React, Slack with Block Kit, the terminal as a line of text. A price on screen always comes from a tool result, never from the model's text. Cards are saved with the reply, so a card looks the same live and after a reload.
 
+### The life of a trip
+
+| State | Where it lives | Owned by | How it moves on |
+|---|---|---|---|
+| being planned | the conversation the model is shown, and `offers_seen` (what a search showed this user) | the model | the model calls `propose_trip` with the chosen offer ids |
+| proposal, pending | `proposals` | code | the user's Confirm, the user's Cancel, or the clock |
+| proposal, expired | not a status: a pending row past its `expires_at` | code | final |
+| trip, booked or sent for review | `trips` | code | only by confirming an update or a cancellation proposal |
+| update or cancellation, pending | `proposals`, with the trip's id and the list of changes | code | Confirm applies the snapshot and cancels every other pending proposal on that trip |
+| trip, cancelled | `trips` | code | final; a refund line is recorded |
+
+Each move is checked twice: `booking.py` and `trip_rules.py` before a proposal is saved, and `storage/bookings.py` when it is confirmed, as one conditional `UPDATE` inside one transaction. So a double click books once, and a proposal made for an older version of a trip can never be confirmed. "Being planned" is the one state code does not own.
+
 ## Decisions
 
 | Decision | Why | Alternative, and what it costs |
@@ -166,6 +214,8 @@ Limits:
 - The model is shown at most the last 20 turns; older turns are dropped, not summarised.
 - Conversations are kept forever; there is no retention or deletion.
 - The disk is a single volume with no backup.
+- A restart or a deploy cuts off the turns that are running: the user's message is saved, the reply is not. The web page stops waiting after about a minute and the user can send again; a Slack message stays on "Working on it…". The locks, the rate limit and the flight cache start empty.
+- What would give first under load is not SQLite but the quotas: the model's rate limit and 250 flight searches a month. Database calls run on the server's one event loop and take milliseconds; the model call is async and a live flight search waits in a worker thread.
 
 ## Failure handling
 
@@ -208,8 +258,8 @@ Live flights and prices come from Google Flights through [SerpApi](https://serpa
 
 ## What I would improve
 
-1. **A draft trip owned by code.** Destination, dates, outbound, return and hotel as a saved draft, shown in a side panel, each filled only after the user chose it and each changeable later. The code would expose only the tool for the current step, so the order is enforced and not asked for.
-2. **Real identity.** Sign-in on the web and a link to the Slack user, so one person has one trip list on both.
+1. **A draft trip owned by code.** Destination, dates, outbound, return and hotel as a saved draft (its own small table, one row per user, not a state of `trips`), shown in a side panel, each filled only after the user chose it and each changeable later. A proposal would be built from the draft, so what the user chose no longer lives only in the conversation, and the code would expose only the tool for the current step, so the order is enforced and not asked for.
+2. **Real identity.** Today one key is both the conversation and the owner of the data. Split it: a user (owns trips and expenses), a channel identity (the web cookie, the Slack user) that points to a user, and a conversation per channel identity. Link the two with a short one-time code the web page shows and the user sends to the bot in Slack: both ends are already verified (a signed cookie, an event Slack signed), and nothing is linked by an email or an id that was only typed. Then one person has one trip list on both.
 3. **A user profile.** Home city and time zone, so "I have a meeting in Berlin on Tuesday at 10" needs no extra question, and search can filter by arrival time.
 4. **Policy-aware picks.** Prefer in-policy options and show an out-of-policy one only when it is clearly better.
 5. **Real hotels and a price re-check** at confirm time (SerpApi also has a Google Hotels engine).
