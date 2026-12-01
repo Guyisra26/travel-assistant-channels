@@ -82,7 +82,7 @@ For web development with hot reload: `cd web && npm run dev` (it proxies `/api` 
 
 - **Web**: open the live link. No sign-in. Each browser is its own user.
 - **Slack**: TODO (Guy): how reviewers reach the bot (invite to `guy-travel-demo`, then open a DM with "Travel Assistant").
-- Things to try: "Flights from Tel Aviv to Berlin on December 7", then "the cheapest one", then the return and a hotel, then Confirm. Then "my trips", "move my outbound flight to December 8", "cancel that trip".
+- Things to try: "Flights from Tel Aviv to Berlin on December 7", then "the cheapest one", then the return and a hotel, then Confirm. Then "my trips", "move my outbound flight to December 8", "change the hotel", "cancel that trip". Book a one-way flight and then "add a return flight to my Berlin trip".
 - Supported cities are a fixed list of 20 (ask for an unknown city and the assistant lists them).
 
 ## Architecture
@@ -109,7 +109,7 @@ What this buys: a new channel is one file in `channels/`; a real flight provider
 |---|---|
 | `search_flights`, `search_hotels` | up to three picks, each with a label, a reason and its policy result |
 | `get_my_trips`, `get_my_expenses` | read the user's own data |
-| `propose_trip`, `propose_flight_change`, `propose_trip_cancellation` | create a *pending* proposal; nothing is booked, changed or cancelled |
+| `propose_trip`, `propose_trip_update`, `propose_trip_cancellation` | create a *pending* proposal; nothing is booked, changed or cancelled. `propose_trip_update` adds a missing flight or hotel to a booked trip, or replaces one |
 
 A tool that gets a bad input does not crash. It answers the model with a sentence that says what was wrong and what to do next ("Unknown location ... Ask the user which city they mean").
 
@@ -173,7 +173,7 @@ Tests are focused on these paths: `test_runner.py` (failed turn, timeout, rate l
 - The order of the steps (outbound, return, hotel) is set by the prompt. The code only enforces one search per message.
 - The three picks are not ranked by policy, so an out-of-policy option can appear, with a warning.
 - No time-of-day or airline filters. The assistant says so instead of pretending.
-- Only whole-trip cancellation and flight change. A hotel cannot be added or changed after booking.
+- One item of a trip cannot be removed (that needs a partial-refund decision): only the whole trip can be cancelled. Adding or replacing a flight or the hotel works.
 - Manager review is a status; there is no manager side.
 - The rate limit is per conversation, not per IP.
 - Flight times without a time zone are read as UTC.
