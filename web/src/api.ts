@@ -5,8 +5,8 @@ import type { AguiEvent, HistoryPage, ProposalReply } from './types';
 // The identity cookie travels by itself (same origin); the client never sends a user id.
 
 export async function fetchHistory(before: number | null, signal?: AbortSignal): Promise<HistoryPage> {
-  const query = before === null ? 'limit=30' : `limit=30&before=${before}`;
-  const response = await fetch(`/api/history?${query}`, { signal });
+  // The page size is the server's (30).
+  const response = await fetch(before === null ? '/api/history' : `/api/history?before=${before}`, { signal });
   if (!response.ok) throw new Error(`history ${response.status}`);
   return response.json();
 }

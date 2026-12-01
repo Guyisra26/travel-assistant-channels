@@ -121,7 +121,7 @@ function Gallery() {
             </Labelled>
             <Labelled label="Rate limit, last message" as="li">
               <ol>
-                <MessageView message={{ id: 'e2', role: 'assistant', text: F.RATE_LIMIT_TEXT, status: 'error', cards: [] }} busy={false} onChoose={choose} onDecide={decide} onRetry={null} />
+                <MessageView message={{ id: 'e2', role: 'assistant', text: F.RATE_LIMIT_TEXT, status: 'rate_limited', cards: [] }} busy={false} onChoose={choose} onDecide={decide} onRetry={null} />
               </ol>
             </Labelled>
             <Labelled label="A turn: user, reply, cards" as="li">

@@ -3,7 +3,7 @@ import type { AguiEvent, Card, ServerMessage, TripProposal } from './types';
 
 export type Message =
   | { id: string; role: 'user'; text: string }
-  | { id: string; role: 'assistant'; text: string; status: 'ok' | 'error'; cards: Card[] };
+  | { id: string; role: 'assistant'; text: string; status: 'ok' | 'error' | 'rate_limited'; cards: Card[] };
 
 /** The turn in flight: which tool runs now, and what the reply has gathered so far. */
 export type Run = { tool: string | null; startedAt: number; cards: Card[]; text: string };
@@ -37,7 +37,7 @@ const nextId = () => `local-${++localId}`;
 const fromServer = (m: ServerMessage): Message =>
   m.role === 'user'
     ? { id: String(m.id), role: 'user', text: m.text }
-    : { id: String(m.id), role: 'assistant', text: m.text, status: m.status, cards: m.cards };
+    : { id: String(m.id), role: 'assistant', text: m.text, status: m.rate_limited ? 'rate_limited' : m.status, cards: m.cards };
 
 export function chatReducer(state: ChatState, action: Action): ChatState {
   switch (action.type) {
@@ -86,22 +86,21 @@ function applyEvent(state: ChatState, run: Run, event: AguiEvent): ChatState {
   }
   if (event.type === 'TEXT_MESSAGE_CONTENT' && 'delta' in event) return { ...state, run: { ...run, text: run.text + event.delta } };
   if (event.type === 'RUN_FINISHED') return finish(state, run, run.text, 'ok');
-  if (event.type === 'RUN_ERROR' && 'message' in event) return finish(state, run, event.message, 'error');
+  if (event.type === 'RUN_ERROR' && 'message' in event) {
+    return finish(state, run, event.message, event.code === 'rate_limited' ? 'rate_limited' : 'error');
+  }
   return state;
 }
 
-function finish(state: ChatState, run: Run, text: string, status: 'ok' | 'error'): ChatState {
+function finish(state: ChatState, run: Run, text: string, status: 'ok' | 'error' | 'rate_limited'): ChatState {
   const reply: Message = { id: nextId(), role: 'assistant', text, status, cards: run.cards };
   return { ...state, messages: [...state.messages, reply], run: null };
 }
 
-/** The server's reply past its rate limit (backend runner.TOO_FAST). Sending again at once would only repeat it. */
-export const TOO_FAST = 'You are sending messages too fast. Please wait a minute and try again.';
-
-/** The text to send again after a failed turn: the user message right before the last reply, if that reply failed. */
+/** The text to send again after a failed turn: the user message right before the last reply, if that reply failed (not if it was the rate limit: sending again at once would only repeat it). */
 export function retryText(messages: Message[]): string | null {
   const last = messages.at(-1);
-  if (last?.role !== 'assistant' || last.status !== 'error' || last.text === TOO_FAST) return null;
+  if (last?.role !== 'assistant' || last.status !== 'error') return null;
   const user = messages.findLast((m) => m.role === 'user');
   return user?.role === 'user' ? user.text : null;
 }

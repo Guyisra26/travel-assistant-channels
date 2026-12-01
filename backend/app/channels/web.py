@@ -51,7 +51,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from app.assistant.cards import refresh
 from app.assistant.decisions import Decision, decide
-from app.assistant.runner import APOLOGY, CardReady, Reply, Runner, ToolCalled
+from app.assistant.runner import APOLOGY, TOO_FAST, CardReady, Reply, Runner, ToolCalled
 from app.config import Settings
 from app.services.booking import Booking
 from app.storage.conversations import Conversations
@@ -123,7 +123,9 @@ def create_app(runner: Runner, conversations: Conversations, booking: Booking, s
         if has_more:
             messages = messages[1:]  # oldest first, so the extra row is the first one
         return {
-            "messages": [{**asdict(m), "cards": refresh(m.cards, booking, key)} for m in messages],
+            "messages": [
+                {**asdict(m), "cards": refresh(m.cards, booking, key), "rate_limited": m.text == TOO_FAST} for m in messages
+            ],
             "has_more": has_more,
         }
 
@@ -173,7 +175,7 @@ def create_app(runner: Runner, conversations: Conversations, booking: Booking, s
                 reply = await runner.run_turn(key, text, on_event)
                 for event in _closing_events(run, reply):
                     queue.put_nowait(event)
-            except Exception:  # noqa: BLE001 - the browser must always learn that the turn is over
+            except Exception:  # the browser must always learn that the turn is over
                 log.exception("turn_crashed conversation=%s", key)
                 queue.put_nowait(RunErrorEvent(message=APOLOGY))
             finally:
@@ -235,7 +237,8 @@ def _new_text(run: RunAgentInput) -> str:
 def _closing_events(run: RunAgentInput, reply: Reply) -> list[BaseEvent]:
     """How the stream ends: the reply as one text message, or the apology as a run error."""
     if not reply.ok:
-        return [RunErrorEvent(message=reply.text)]
+        # shortcut: the stored status allows only ok/error, so the server recognises its own TOO_FAST sentence; give messages a status of their own if more kinds appear.
+        return [RunErrorEvent(message=reply.text, code="rate_limited" if reply.text == TOO_FAST else None)]
     message_id = str(uuid.uuid4())
     return [
         TextMessageStartEvent(message_id=message_id, role="assistant"),

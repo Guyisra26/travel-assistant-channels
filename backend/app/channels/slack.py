@@ -51,6 +51,11 @@ TOO_LONG = f"That message is too long for me. Please send a shorter one (at most
 SEEN_LIMIT = 1000
 
 
+def _key(team_id: str, user_id: str) -> str:
+    """The conversation key of a Slack user: a user id is only unique inside one workspace."""
+    return f"slack:{team_id}:{user_id}"
+
+
 class SlackChannel:
     """Answers one Slack message event or button click. Knows nothing of Bolt, so tests drive it with a fake client.
 
@@ -79,7 +84,7 @@ class SlackChannel:
         if message_id in self._seen:
             return
         self._seen.append(message_id)  # before any await, so a retry arriving meanwhile is already seen
-        await self._answer(f"slack:{team_id}:{event['user']}", event["channel"], text, client)
+        await self._answer(_key(team_id, event["user"]), event["channel"], text, client)
 
     async def handle_choice(self, text: str, team_id: str, user_id: str, channel: str, message: dict, client) -> None:
         """A Choose click on a pick in `message` (as the click's payload carries it). `text` is the button's sentence.
@@ -87,10 +92,10 @@ class SlackChannel:
         The user is the one Slack says clicked. The message loses its Choose
         buttons and marks the pick chosen; then `text` is answered as a typed message.
         """
-        key = f"slack:{team_id}:{user_id}"
+        key = _key(team_id, user_id)
         try:
             await client.chat_update(channel=channel, ts=message["ts"], text=message["text"], blocks=chosen(message["blocks"], text))
-        except Exception:  # noqa: BLE001 - the old message keeps its buttons; the choice is still answered
+        except Exception:  # the old message keeps its buttons; the choice is still answered
             log.exception("slack_choice_mark_failed conversation=%s", key)
         await self._answer(key, channel, text, client)
 
@@ -122,10 +127,10 @@ class SlackChannel:
             await asyncio.gather(*progress, return_exceptions=True)
             try:
                 await client.chat_update(channel=channel, ts=ts, text=reply.text, blocks=blocks_for_reply(reply.text, reply.cards))
-            except Exception:  # noqa: BLE001 - Slack refused the cards; the text alone must still replace "Working on it"
+            except Exception:  # Slack refused the cards; the text alone must still replace "Working on it"
                 log.exception("slack_blocks_rejected conversation=%s", key)
                 await client.chat_update(channel=channel, ts=ts, text=reply.text)
-        except Exception:  # noqa: BLE001 - Slack refused a call; whatever the runner saved stays saved
+        except Exception:  # Slack refused a call; whatever the runner saved stays saved
             log.exception("slack_delivery_failed conversation=%s", key)
 
     async def handle_decision(
@@ -137,7 +142,7 @@ class SlackChannel:
         button's value, so anyone else's id is answered like an unknown one,
         to the clicking user alone.
         """
-        key = f"slack:{team_id}:{user_id}"
+        key = _key(team_id, user_id)
         try:
             decision = decide(self._booking, self._conversations, key, proposal_id, action)
             if decision.outcome.status == "not_found":
@@ -154,7 +159,7 @@ class SlackChannel:
             )
             if decision.message:  # the first success only; a repeated click posts nothing
                 await client.chat_postMessage(channel=channel, text=decision.message.text)
-        except Exception:  # noqa: BLE001 - Slack refused a call; the decision itself is already saved
+        except Exception:  # Slack refused a call; the decision itself is already saved
             log.exception("slack_decision_failed conversation=%s", key)
 
 

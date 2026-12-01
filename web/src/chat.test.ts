@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReplyLost, streamChat } from './api';
-import { chatReducer, initialState, pickState, retryText, TOO_FAST, type ChatState, type Message } from './chat';
+import { chatReducer, initialState, pickState, retryText, type ChatState, type Message } from './chat';
 import { carrierCode, daysBetween, formatDuration, formatMoney, clockTime } from './format';
 import { createSseParser } from './sse';
 import type { AguiEvent, Card, ServerMessage } from './types';
@@ -32,6 +32,18 @@ describe('chatReducer', () => {
     const state = run(initialState, { type: 'RUN_ERROR', message: 'Something went wrong.' });
     expect(state.messages[1]).toMatchObject({ status: 'error', text: 'Something went wrong.' });
     expect(retryText(state.messages)).toBe('Fly to Berlin');
+  });
+
+  it('turns a RUN_ERROR coded rate_limited into a rate-limit message with no retry', () => {
+    const state = run(initialState, { type: 'RUN_ERROR', message: 'Please wait.', code: 'rate_limited' });
+    expect(state.messages[1]).toMatchObject({ status: 'rate_limited', text: 'Please wait.' });
+    expect(retryText(state.messages)).toBeNull();
+  });
+
+  it('reads a history message marked rate_limited as a rate-limit message', () => {
+    const limited: ServerMessage = { id: 2, role: 'assistant', text: 'Please wait.', status: 'error', created_at: '', cards: [], rate_limited: true };
+    const state = chatReducer(initialState, { type: 'history_loaded', messages: [limited], hasMore: false, earlier: false });
+    expect(state.messages[0]).toMatchObject({ status: 'rate_limited' });
   });
 
   it('ignores events that arrive with no run in flight', () => {
@@ -165,7 +177,7 @@ describe('format', () => {
 
 describe('retryText', () => {
   it('offers no resend for the rate-limit reply: sending again at once would only repeat it', () => {
-    const messages: Message[] = [{ id: '1', role: 'user', text: 'Fly to Berlin' }, { id: '2', role: 'assistant', text: TOO_FAST, status: 'error', cards: [] }];
+    const messages: Message[] = [{ id: '1', role: 'user', text: 'Fly to Berlin' }, { id: '2', role: 'assistant', text: 'Please wait.', status: 'rate_limited', cards: [] }];
     expect(retryText(messages)).toBeNull();
   });
 });

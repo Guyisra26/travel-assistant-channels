@@ -145,6 +145,11 @@ describe('CardView', () => {
     expect(html).toContain('Keep current hotel');
   });
 
+  it('says "1 night", not "1 nights", for a one-night stay on a proposal', () => {
+    const html = render(proposal({ outbound: null, hotel: { ...hotel('h1', 'Inn', 10000), check_out: '2026-12-09' } }));
+    expect(html).toContain('1 night, Tue 8 Dec to Wed 9 Dec');
+  });
+
   it('shows an expired pending proposal as expired, with no buttons', () => {
     const html = render(proposal({ expires_at: '2020-01-01T00:00:00Z' }));
     expect(html).toContain('Expired');

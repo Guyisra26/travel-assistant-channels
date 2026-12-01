@@ -9,14 +9,9 @@ shows those right next to them.
 
 from collections.abc import Callable
 from datetime import date
-from typing import TypeVar
-
-from app.domain.models import FlightOffer, HotelOffer, Pick
+from app.domain.models import FlightOffer, HotelOffer, OfferT, Pick
 from app.services import airports
 from app.services.providers.base import SearchProvider
-
-OfferT = TypeVar("OfferT", FlightOffer, HotelOffer)
-
 
 def _three_picks(
     offers: list[OfferT],

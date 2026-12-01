@@ -316,14 +316,14 @@ const TONES: Record<Tone, string> = {
   danger: 'bg-danger-tint text-danger',
   muted: 'bg-paper text-muted ring-1 ring-inset ring-rule',
 };
-export type Chip = { label: string; tone: Tone };
+type Chip = { label: string; tone: Tone };
 
 function StatusChip({ chip }: { chip: Chip }) {
   return <span className={`shrink-0 rounded px-2 py-0.5 text-xs font-medium ${TONES[chip.tone]}`}>{chip.label}</span>;
 }
 
 /** What a proposal card is drawn as: its kind or, for an update of a trip, what it changes or adds. */
-export type Variant = ProposalKind | 'hotel_change' | 'add_outbound' | 'add_return' | 'add_hotel' | 'trip_update';
+type Variant = ProposalKind | 'hotel_change' | 'add_outbound' | 'add_return' | 'add_hotel' | 'trip_update';
 
 /** An update's changes. A card saved before an update could set several items names its one item; one saved before hotels and additions, a flight. */
 function changesOf(p: TripProposal): TripChange[] {
@@ -634,7 +634,7 @@ function HotelLine({ hotel: h, was, sample }: { hotel: HotelOffer; was?: HotelOf
     <Line
       title="Hotel"
       main={h.name}
-      detail={`${daysBetween(h.check_in, h.check_out)} nights, ${shortDate(h.check_in)} to ${shortDate(h.check_out)}`}
+      detail={stay(h)}
       price={formatMoney(h.total_cents, h.currency)}
       sample={sample}
       extra={

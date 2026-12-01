@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import Markdown from 'react-markdown';
 import { decideProposal, fetchHistory, ReplyLost, startNewConversation, streamChat } from './api';
 import { CardView, type Decide } from './cards';
-import { chatReducer, initialState, pickState, retryText, TOO_FAST, type Message, type Run } from './chat';
+import { chatReducer, initialState, pickState, retryText, type Message, type Run } from './chat';
 
 const TOOL_LINES: Record<string, string> = {
   search_flights: 'Searching flights',
@@ -205,8 +205,8 @@ export function MessageView({ message: m, answer = null, live = false, busy, onC
       </li>
     );
   }
-  if (m.status === 'error') {
-    const wait = m.text === TOO_FAST; // not a failure: the user only has to wait
+  if (m.status !== 'ok') {
+    const wait = m.status === 'rate_limited'; // not a failure: the user only has to wait
     return (
       <li className={`border-l-2 pl-3 ${wait ? 'border-caution' : 'border-danger'}`}>
         <p className={wait ? 'text-caution' : 'text-danger'}>{m.text}</p>

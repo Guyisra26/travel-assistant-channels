@@ -123,6 +123,7 @@ export type ServerMessage = {
   status: 'ok' | 'error';
   created_at: string;
   cards: Card[];
+  rate_limited?: boolean;
 };
 
 export type HistoryPage = { messages: ServerMessage[]; has_more: boolean };
@@ -133,5 +134,5 @@ export type AguiEvent =
   | { type: 'CUSTOM'; name: string; value: unknown }
   | { type: 'TEXT_MESSAGE_CONTENT'; messageId: string; delta: string }
   | { type: 'RUN_FINISHED' }
-  | { type: 'RUN_ERROR'; message: string }
+  | { type: 'RUN_ERROR'; message: string; code?: string }
   | { type: string };

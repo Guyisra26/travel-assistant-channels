@@ -147,7 +147,7 @@ class Runner:
                         elif isinstance(event, AgentRunResultEvent):
                             reply = event.result.output
                             new_messages = event.result.new_messages()
-            except Exception:  # noqa: BLE001 - a channel must always get an answer back
+            except Exception:  # a channel must always get an answer back
                 log.exception("turn_failed conversation=%s", key)
                 self._conversations.add_message(key, "assistant", APOLOGY, status="error")
                 return Reply(APOLOGY, ok=False)

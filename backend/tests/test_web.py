@@ -10,7 +10,7 @@ from pydantic_ai.messages import ModelResponse, ToolCallPart
 from slack_sdk.signature import SignatureVerifier
 
 from app.assistant.agent import build_agent
-from app.assistant.runner import APOLOGY, Runner
+from app.assistant.runner import APOLOGY, RATE_LIMIT, TOO_FAST, Runner
 from app.channels.slack import mount_slack
 from app.channels.web import create_app
 from app.config import Settings
@@ -214,7 +214,7 @@ def test_after_a_chat_history_shows_the_message_then_the_reply(tmp_path):
         ("assistant", "Three picks.", "ok"),
     ]
     assert history["has_more"] is False
-    assert set(history["messages"][0]) == {"id", "role", "text", "status", "created_at", "cards"}
+    assert set(history["messages"][0]) == {"id", "role", "text", "status", "created_at", "cards", "rate_limited"}
     assert [m["cards"] for m in history["messages"]] == [[], []]
 
 
@@ -265,7 +265,18 @@ def test_a_failed_turn_ends_the_stream_with_a_run_error(tmp_path):
     events = sse_events(client.post("/api/chat", json=chat_body("this one fails")))
     assert [e["type"] for e in events] == ["RUN_STARTED", "RUN_ERROR"]
     assert events[-1]["message"] == APOLOGY
+    assert "code" not in events[-1]
     assert texts(client) == [("user", "this one fails", "ok"), ("assistant", APOLOGY, "error")]
+
+
+def test_the_rate_limit_reply_is_labelled_in_the_stream_and_in_the_history(tmp_path):
+    client = TestClient(make_app(tmp_path, scripted("ok").model))
+    for n in range(RATE_LIMIT):
+        client.post("/api/chat", json=chat_body(f"message {n}"))
+    events = sse_events(client.post("/api/chat", json=chat_body("one too many")))
+    assert events[-1] == {"type": "RUN_ERROR", "message": TOO_FAST, "code": "rate_limited"}
+    flags = [(m["text"], m["rate_limited"]) for m in client.get("/api/history", params={"limit": 4}).json()["messages"]]
+    assert flags == [("message 19", False), ("ok", False), ("one too many", False), (TOO_FAST, True)]
 
 
 def test_a_turn_that_raises_still_ends_the_stream_with_a_run_error(tmp_path, caplog):
@@ -461,7 +472,7 @@ def test_confirm_books_the_proposal_and_history_shows_its_new_status(tmp_path):
     user, proposed, booked = client.get("/api/history").json()["messages"]
     assert [c["kind"] for c in proposed["cards"]] == ["hotel_picks", "trip_proposal"]
     assert proposed["cards"][1] == card  # the earlier message shows the proposal as it is now
-    assert booked == message
+    assert booked == {**message, "rate_limited": False}
 
 
 def test_confirm_twice_books_once_and_saves_the_message_once(tmp_path):

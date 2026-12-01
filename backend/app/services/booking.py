@@ -42,6 +42,7 @@ SIMULATED_BY_KIND = {
     "trip_cancellation": "It's a simulated cancellation, so no money moves.",
 }
 CANCELLED = "Proposal cancelled."
+SEARCH_HOTELS_AGAIN = "Search hotels for the dates of the flights and use an id from the results."
 _TRIP_STATUS = {"booked": "booked", "sent_for_review": "sent for manager review", "cancelled": "cancelled"}
 _FIELD = {"outbound": "outbound", "return": "return_flight", "hotel": "hotel"}  # a trip update's item: its field in TripPlan
 _ITEM = {"outbound": "outbound flight", "return": "return flight", "hotel": "hotel"}
@@ -159,12 +160,12 @@ def _check_order(plan: TripPlan, advice: Callable[[str, str], str | None] = lamb
     if hotel and out and hotel.check_in < out.depart_at.date():
         raise BookingError(
             f"The hotel's check-in {hotel.check_in} is before the outbound flight ({out.depart_at:%Y-%m-%d}). "
-            + (advice("outbound", "hotel") or "Search hotels for the dates of the flights and use an id from the results.")
+            + (advice("outbound", "hotel") or SEARCH_HOTELS_AGAIN)
         )
     if hotel and back and hotel.check_out > back.depart_at.date():
         raise BookingError(
             f"The hotel's check-out {hotel.check_out} is after the return flight ({back.depart_at:%Y-%m-%d}). "
-            + (advice("return", "hotel") or "Search hotels for the dates of the flights and use an id from the results.")
+            + (advice("return", "hotel") or SEARCH_HOTELS_AGAIN)
         )
 
 
@@ -179,7 +180,7 @@ def _update_advice(trip: Trip, new: dict[str, FlightOffer | HotelOffer], clashin
     [item], [other] = mine, [i for i in clashing if i not in new]
     offer, booked = new[item], getattr(trip.plan, _FIELD[other])
     if item == "hotel":
-        instead = "Search hotels for the dates of the flights and use an id from the results."
+        instead = SEARCH_HOTELS_AGAIN
     else:
         # The other item stays as booked, so a new flight that breaks the order is too late (outbound) or too early (return).
         when = "an earlier" if item == "outbound" else "a later"
