@@ -37,5 +37,6 @@ def test_a_layer_imports_only_the_layers_below_it(layer):
 
 
 def test_the_rules_and_the_booking_code_know_no_model():
-    for path in [*(APP / "domain").rglob("*.py"), APP / "services" / "booking.py", APP / "storage" / "bookings.py"]:
+    booking = [APP / "services" / f"{name}.py" for name in ("booking", "trip_rules", "trip_text")]
+    for path in [*(APP / "domain").rglob("*.py"), *booking, APP / "storage" / "bookings.py"]:
         assert not any(module.startswith("pydantic_ai") for module in imports(path)), path.name

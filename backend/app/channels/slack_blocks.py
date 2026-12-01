@@ -22,7 +22,7 @@ redraws the message from the stored cards, without buttons.
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from app.services.booking import SIMULATED_BY_KIND
+from app.services.trip_text import SIMULATED_BY_KIND
 
 # Slack's limit for the text of ALL markdown blocks in one message together, so
 # splitting the text into several blocks would not let a longer reply through.

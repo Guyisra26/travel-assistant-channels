@@ -24,7 +24,8 @@ from app.assistant.deps import Deps
 from app.domain.policy import check_flight, check_hotel
 from app.services import airports
 from app.services.airports import UnknownLocation
-from app.services.booking import MAX_NIGHTS, BookingError, ProposeOutcome
+from app.services.booking import ProposeOutcome
+from app.services.trip_rules import MAX_NIGHTS, BookingError
 
 
 SECOND_SEARCH = (

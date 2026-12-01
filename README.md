@@ -107,11 +107,11 @@ How it was made: two scripts drive a real Chrome and record it, `docs/demo/recor
 backend/app/
   channels/     web.py, slack.py, slack_blocks.py      how a user reaches the assistant
   assistant/    agent.py, prompts/instructions.md, tools.py, runner.py, cards.py, decisions.py
-  services/     catalog.py (search and the three picks), booking.py (all booking rules), airports.py, providers/
+  services/     catalog.py (search and the three picks), booking.py (propose and confirm), trip_rules.py (the booking rules), trip_text.py (the words), airports.py, providers/
   domain/       models.py (plain data), policy.py (the travel policy as code)
   storage/      schema.sql, conversations.py, bookings.py   SQL only
   main.py, bootstrap.py, config.py, chat.py (terminal channel)
-web/src/        App.tsx, chat.ts (state), api.ts + sse.ts, cards.tsx
+web/src/        App.tsx, chat.ts (state), api.ts + sse.ts, cards.tsx + picks.tsx, proposal.tsx, lists.tsx, card-parts.tsx
 slack/manifest.yaml
 ```
 
@@ -180,9 +180,9 @@ Limits:
 | Slack rejects the blocks | the reply is sent again as plain text |
 | Slack delivers the same event twice | the second is ignored |
 | Confirm pressed twice, or on an expired proposal | booked once; the card shows its real state |
-| a flight or hotel that breaks a booking rule (return before outbound, hotel in another city, departed flight) | refused by `booking.py` with a reason |
+| a flight or hotel that breaks a booking rule (return before outbound, hotel in another city, departed flight) | refused by `trip_rules.py` with a reason |
 
-Tests are focused on these paths: `test_runner.py` (failed turn, timeout, rate limit), `test_booking.py` (every refusal), `test_web.py` (cookie, isolation, streaming), `test_slack.py`, `test_layers.py`. They use a fake model; no test calls a real model or Slack.
+Tests are focused on these paths: `test_runner.py` (failed turn, timeout, rate limit), `test_booking_*.py` (every refusal), `test_web.py` (cookie, isolation, streaming), `test_slack.py`, `test_layers.py`. They use a fake model; no test calls a real model or Slack.
 
 ## Known limitations
 

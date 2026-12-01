@@ -6,9 +6,10 @@ import pytest
 from app.assistant.cards import card_for
 from app.channels.slack_blocks import MARKDOWN_LIMIT, blocks_for_reply, chosen, money
 from app.domain.policy import check_flight, check_hotel
-from app.services.booking import SIMULATED, SIMULATED_BY_KIND, Booking
+from app.services.booking import Booking
 from app.services.catalog import Catalog
 from app.services.providers.fallback import FallbackProvider
+from app.services.trip_text import SIMULATED, SIMULATED_BY_KIND
 from app.storage.bookings import Bookings
 from app.storage.db import connect
 

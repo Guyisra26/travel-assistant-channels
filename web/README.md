@@ -16,6 +16,7 @@ npm run build   # static files in dist/, served by FastAPI under the same origin
 | `src/chat.ts` | The reducer: history pages and live events become messages |
 | `src/App.tsx` | The chat screen: history, progress line per tool, error with "Try again", composer |
 | `src/cards.tsx` | Flight and hotel pick cards. Every value comes from the card, never from the reply text |
+| `src/picks.tsx`, `src/proposal.tsx`, `src/lists.tsx`, `src/card-parts.tsx` | What `cards.tsx` draws: the pick cards, the proposal card, trips and expenses, and the parts they share |
 
 Rules the UI keeps: a card's data comes from the tool result; "Choose" sends a chat message and executes nothing;
 a fallback offer has a dashed edge and a "Sample data" tag; money arrives in integer cents; flight times are read

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { CardView, flightChoice, proposalChip, timeLeft, tripChip } from './cards';
+import { CardView, flightChoice } from './cards';
+import { tripChip } from './lists';
+import { proposalChip, timeLeft } from './proposal';
 import type { Card, FlightOffer } from './types';
 
 const render = (card: unknown, choose: { answer?: string | null; live?: boolean } = {}) =>
