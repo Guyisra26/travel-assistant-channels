@@ -33,7 +33,10 @@ def test_cookie_secure_is_true_only_for_1_or_true(monkeypatch):
 
 @pytest.mark.parametrize(
     ("name", "field"),
-    [("SLACK_BOT_TOKEN", "slack_bot_token"), ("SLACK_SIGNING_SECRET", "slack_signing_secret"), ("SESSION_SECRET", "session_secret")],
+    [
+        ("SLACK_BOT_TOKEN", "slack_bot_token"), ("SLACK_SIGNING_SECRET", "slack_signing_secret"), ("SESSION_SECRET", "session_secret"),
+        ("SERPAPI_API_KEY", "serpapi_api_key"),
+    ],
 )
 def test_secrets_come_from_env_and_empty_means_unset(monkeypatch, name, field):
     monkeypatch.delenv(name, raising=False)

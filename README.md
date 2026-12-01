@@ -64,6 +64,8 @@ uv run uvicorn app.main:app --port 8000
 
 Open http://localhost:8000. The server serves the built page, so one address is enough.
 
+**Real flights (optional)**: put a SerpApi key in `SERPAPI_API_KEY` in `backend/.env` (locally) or in Render's dashboard. Flight searches then show real Google Flights offers and prices, marked live; hotels stay sample data. Each search is one API call (the free plan has 250 a month); a result is kept for 30 minutes and shared by all users. The server log has a `serpapi_call` line per real call and a `serpapi_fallback` line, with the reason, whenever a search fell back to sample flights. Tests never use the key.
+
 ```bash
 cd backend && uv run pytest -q          # backend tests; no API key, no network
 cd web && npx vitest run                # web tests
@@ -135,7 +137,8 @@ A tool result becomes a card (plain data) in `cards.py`. The web draws it with R
 | Server-sent events with the AG-UI event format | the user sees "Searching flights" while the turn runs | a plain request is less code and shows nothing until the end |
 | A turn keeps running when the browser disconnects | the reply is saved anyway; the page re-reads history instead of resending | resending is simpler and can run the turn twice |
 | SQLite, one file, one process | nothing to operate; enough for a demo | Postgres allows several processes and needs a server |
-| Sample flight and hotel data behind a provider interface | no account, no cost, deterministic tests; every card says "Sample data" | a real API gives real prices and adds keys, limits and flaky tests |
+| Real flights from Google Flights through SerpApi, behind the provider interface; sample hotels, and sample flights without a key or when a search fails | real prices with one call per search, kept 30 minutes for everyone so the free quota lasts; tests stay offline and deterministic; a sample result always says "Sample data" | Duffel's free test mode has a fake airline and prices; Amadeus Self-Service is shut down; Sabre needs a business approval |
+| Cities and airports from a static OpenTravelData file in the repo | any city resolves instantly, offline and for free, many times per turn | a lookup API per city name costs quota and time on every call |
 | Pydantic AI | tool calling, retries and a fake model for tests | the raw SDK has fewer moving parts and more code of my own |
 | One Docker image on Render with a disk | the same image runs locally and hosted; one origin, so the cookie simply works | static hosting plus an API needs cross-site cookies |
 
@@ -157,6 +160,7 @@ Limits:
 | the model, a tool or the 90 s timeout | an apology marked as an error; the user's message is kept; nothing enters the model's memory |
 | the connection drops mid-reply (web) | "the reply is on its way"; the page re-reads history, no resend |
 | bad input to a tool (unknown city, past date, checkout before check-in) | the model is told what was wrong and asks the user |
+| the flight API (network, 20 s timeout, HTTP error, searches used up, no flights) | sample flights for that search, marked "Sample data"; the server log says why |
 | too many messages (20 in 5 minutes per conversation) | a "too fast" message; the model is not called |
 | a request body over 64 KB | HTTP 413 |
 | Slack rejects the blocks | the reply is sent again as plain text |
@@ -168,7 +172,8 @@ Tests are focused on these paths: `test_runner.py` (failed turn, timeout, rate l
 
 ## Known limitations
 
-- Sample data only, one traveller, economy.
+- Hotels are sample data. Flights are real only with a SerpApi key, and a search shows "Sample data" once the month's searches are used up (250 on the free plan). One traveller, economy.
+- A booked price is the price the user saw: nothing is re-checked with the airline at confirm.
 - A city with no airport of its own shares the name of the city whose airport it uses: hotels "in Newark" are New York hotels.
 - No real sign-in. The web identity is a signed cookie per browser.
 - Web and Slack identities are not linked.
@@ -185,13 +190,15 @@ Tests are focused on these paths: `test_runner.py` (failed turn, timeout, rate l
 
 Cities and airports come from [OpenTravelData](https://github.com/opentraveldata/opentraveldata) (`optd_por_public.csv`, which builds on GeoNames and Wikipedia), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changes made: kept only active airports that have a page rank (no seaplane bases) and the cities they serve, a few columns, and lower-cased English and Hebrew names; the 20 cities the app started with keep their earlier names ("New York", not "New York City"). The result is `backend/app/data/airports.csv`, made by `backend/scripts/build_airports.py` (its docstring says how to refresh it). No lookup calls an API.
 
+Live flights and prices come from Google Flights through [SerpApi](https://serpapi.com/google-flights-api), economy, in euros, when `SERPAPI_API_KEY` is set.
+
 ## What I would improve
 
 1. **A draft trip owned by code.** Destination, dates, outbound, return and hotel as a saved draft, shown in a side panel, each filled only after the user chose it and each changeable later. The code would expose only the tool for the current step, so the order is enforced and not asked for.
 2. **Real identity.** Sign-in on the web and a link to the Slack user, so one person has one trip list on both.
 3. **A user profile.** Home city and time zone, so "I have a meeting in Berlin on Tuesday at 10" needs no extra question, and search can filter by arrival time.
 4. **Policy-aware picks.** Prefer in-policy options and show an out-of-policy one only when it is clearly better.
-5. **A real provider** behind the existing interface, with a price re-check at confirm time.
+5. **Real hotels and a price re-check** at confirm time (SerpApi also has a Google Hotels engine).
 6. **Postgres and migrations**, then more than one server process; the locks and the rate limit move to the database or the proxy.
 7. **Summarise old turns** instead of dropping them.
 8. **Slack**: ignore a second click on Choose while the first is running; a manager approval flow as a real second user.

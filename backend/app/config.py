@@ -17,6 +17,8 @@ class Settings:
     slack_signing_secret: str | None = None
     # Signs the web identity cookie. None: the web channel makes a random one each start.
     session_secret: str | None = None
+    # Real flights from Google Flights through SerpApi. None: every flight is generated sample data.
+    serpapi_api_key: str | None = None
 
 
 def load_settings() -> Settings:
@@ -27,4 +29,5 @@ def load_settings() -> Settings:
         slack_bot_token=os.environ.get("SLACK_BOT_TOKEN") or None,
         slack_signing_secret=os.environ.get("SLACK_SIGNING_SECRET") or None,
         session_secret=os.environ.get("SESSION_SECRET") or None,
+        serpapi_api_key=os.environ.get("SERPAPI_API_KEY") or None,
     )

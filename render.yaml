@@ -25,3 +25,5 @@ services:
         sync: false
       - key: SLACK_SIGNING_SECRET
         sync: false
+      - key: SERPAPI_API_KEY # optional: without it every flight is sample data
+        sync: false
