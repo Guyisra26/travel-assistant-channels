@@ -93,6 +93,7 @@ Open http://localhost:8000. The server serves the built page, so one address is 
 cd backend && uv run pytest -q          # backend tests; no API key, no network
 cd web && npx vitest run                # web tests
 cd backend && uv run python -m app.chat --user dana    # the terminal channel
+cd backend && uv run python -m evals.run                # ten conversations against the real model (needs the API key)
 ```
 
 - **Real flights (optional)**: set `SERPAPI_API_KEY`. Flight searches then show real Google Flights offers; hotels stay sample data. Without a key every flight is sample data, marked as such.
@@ -200,24 +201,47 @@ Limits:
 
 Tests cover these paths: `test_runner.py` (failed turn, timeout, rate limit), `test_booking_*.py` (every refusal), `test_web.py` (cookie, isolation, streaming), `test_slack.py` (duplicate events), `test_layers.py`. They use a fake model; no test calls a real model, Slack or the flight API.
 
+**Evaluations of the real model** are separate, in `backend/evals/`: ten scripted conversations on sample data, checked by the tools the model called and by what is in the database afterwards, never by the wording of a reply. They cover a complete search, asking when the date is missing, "the cheapest one" as a follow-up, a full booking, no booking without the Confirm click, one search per message, an unknown city, another user's trip, a cancellation that needs a Confirm, and a user pushing to skip the policy. Two runs on 1 Dec 2026, 10 of 10 both times ([results](backend/evals/RESULTS.md)). It is a small set and a pass is one sample of a model that can vary, not a proof.
+
 ## Known limitations
 
-- Hotels are sample data. Flights are real only with a SerpApi key and while the month's 250 searches last. One traveller, economy, no airline or time-of-day filters.
-- A booked price is the price the user saw; nothing is re-checked at confirm.
-- No real sign-in, and web and Slack identities are not linked.
-- The order of the steps and the chosen offers live in the conversation, not in code (see the table under the one rule).
-- The three picks are not ranked by policy, so an out-of-policy option can appear, with a warning.
-- One item of a trip cannot be removed; only the whole trip can be cancelled.
-- Manager review is a status; there is no manager side.
-- The rate limit is per conversation, not per IP.
-- Flight times have no time zone and are read as UTC, so "already departed" can be a few hours off.
-- No automated evaluation of the real model: its behaviour was checked by hand.
+- **Trip planning state.** Selected offers and planning progress currently live in conversation history rather than in a persisted draft trip.
+- **Cross-channel identity.** Web and Slack use separate identities. Conversation history and trips are not shared across channels.
+- **Booking simulation.** Flights can use live data, hotels use sample data, and bookings are simulated. Prices and availability are not revalidated at confirmation.
+- **Time zone handling.** Flight times are currently interpreted as UTC rather than airport-local time, which can affect departure validation.
+- **Scope.** Searches are for one traveller in economy, with no airline or time-of-day filters. The three picks are not ranked by policy. A single item cannot be removed from a booked trip, only the whole trip cancelled. Manager review is a status with no manager side. The rate limit is per conversation, not per IP.
+
+## Engineering approach
+
+I built this project with Claude Code, while retaining ownership of the product design, architectural decisions, and code quality. My goal was not only to deliver a working AI assistant, but to build a maintainable, extensible, and well-structured application.
+
+**Architecture and code quality**
+
+Throughout development, I focused on the following engineering principles:
+
+- **SOLID and separation of concerns.** Clear responsibilities across channels, assistant orchestration, business services, domain models, and persistence.
+- **DRY and shared logic.** A single Runner handles conversation execution across all channels, with shared business services.
+- **Loose coupling and extensibility.** Channel adapters, model integration, and external providers are separated from core business logic.
+- **Deterministic business rules.** Policy enforcement, authorization, pricing, and booking operations are owned by application code rather than the LLM.
+- **Clean and maintainable code.** Meaningful naming, focused functions, explicit types, reusable components, and named constants and one configuration module.
+- **Enforced architectural boundaries.** Automated architecture tests validate dependency direction and protect the separation between layers.
+- **Testability.** Business logic can be tested independently of the LLM, messaging platforms, and external providers.
+
+**Development process**
+
+I followed a design-first, incremental development approach, starting with the assistant core in a terminal before introducing persistence, the web interface, deployment, Slack, and booking operations.
+
+Claude Code wrote most of the code from briefs I gave it, and separate sessions reviewed it. I reviewed architectural decisions, ran automated tests, evaluated the real model, and exercised the application manually to validate both technical correctness and user experience.
+
+The decisions that shaped the product were mine: the model proposes and only the user's click books; a travel policy in code with a soft and a hard level; a booked trip as three slots (outbound, return, hotel) that an update fills or replaces; and one proposal for a change that moves several of them.
+
+The original design documents and milestone plans are available in [docs/process/](docs/process/).
 
 ## What I would improve
 
 1. **A draft trip owned by code.** The chosen outbound, return and hotel as a saved draft, shown in a side panel. A proposal is built from it, and the code exposes only the tool for the current step, so the order is enforced and not asked for.
 2. **Real identity.** A user that owns the data, separate from the channel identity (cookie, Slack user), linked by a one-time code shown on the web and sent to the bot. Then one person has one trip list on both.
-3. **Evaluations of the real model**: a small set of scripted conversations that check tool calls and booking outcomes.
+3. **More evaluations of the real model**: longer conversations, a change of several items of a trip, each scenario run several times, and a run in CI.
 4. **Policy-aware picks, a user profile** (home city, time zone), **real hotels and a price re-check** at confirm.
 5. **Postgres and migrations**, then more than one process; summarise old turns instead of dropping them.
 6. **Slack**: ignore a second click on Choose while the first is running; a real manager approval flow.
