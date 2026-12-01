@@ -61,7 +61,7 @@ def test_a_flight_card_is_a_header_then_each_pick_after_a_divider_with_a_choose_
         assert shown in section["text"]["text"]
     assert section["accessory"] == {
         "type": "button", "action_id": "pick_choose", "text": {"type": "plain_text", "text": "Choose"},
-        "value": "I'll take El Al LY 303 on Mon 7 Dec.",  # the web's sentence for the same pick
+        "value": "I'll take El Al LY 303 on Mon 7 Dec, 12:30 to 16:38.",  # the web's sentence for the same pick
     }
     assert context == {"type": "context", "elements": [{"type": "plain_text", "text": first["reason"]}]}
     assert "Cheapest" in blocks[6]["text"]["text"] and "1 stop" in blocks[6]["text"]["text"]
@@ -130,7 +130,7 @@ def test_chosen_drops_every_choose_button_and_marks_the_chosen_pick_under_its_re
     assert rendered(blocks) == before  # the input is left as it was
     assert choose_buttons(marked) == []
     line = {"type": "context", "elements": [{"type": "mrkdwn", "text": "Chosen: Air France AF 681"}]}
-    assert value == "I'll take Air France AF 681 on Mon 7 Dec."
+    assert value == "I'll take Air France AF 681 on Mon 7 Dec, 17:45 to 00:15."
     # The second pick is blocks 5 (divider), 6 (section), 7 (reason); the mark comes right after its reason.
     assert marked[8] == line
     assert marked[:8] + marked[9:] == [{k: v for k, v in b.items() if k != "accessory"} for b in blocks]
@@ -466,3 +466,12 @@ def test_a_flight_shows_its_duration_and_a_card_saved_without_one_still_renders(
              "arrive_at": "2026-12-07T16:38:00", "stops": 0, "cabin": "economy", "price_cents": 29600, "currency": "EUR"}
     assert "Nonstop · 4h 08m · Economy" in _flight({**offer, "duration_minutes": 248})
     assert "Nonstop · Economy" in _flight(offer)
+
+
+def test_two_itineraries_that_start_with_the_same_flight_get_different_choose_sentences():
+    # Real results: one first flight, two connections. One sentence for both would choose both.
+    card = flight_card()
+    first, second = card["picks"][0], card["picks"][1]
+    second["offer"] = {**first["offer"], "id": "FL-OTHER-CONNECTION", "arrive_at": "2026-12-07T22:55:00"}
+    values = [b["value"] for b in choose_buttons(blocks_for_reply("x", [card]))]
+    assert values[0] != values[1] and values[1].endswith("to 22:55.")

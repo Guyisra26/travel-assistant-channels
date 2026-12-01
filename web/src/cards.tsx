@@ -24,7 +24,9 @@ type Choose = { onChoose: (text: string) => void; disabled: boolean; answer?: st
 export type Decide = (proposalId: string, action: 'confirm' | 'cancel') => Promise<string | null>;
 
 // The sentences a Choose click sends. Slack sends the same ones, so keep them word for word.
-export const flightChoice = (f: FlightOffer) => `I'll take ${f.airline} ${f.flight_number} on ${shortDate(f.depart_at)}.`;
+// With both times: two itineraries can start with the same flight and differ only in the connection.
+export const flightChoice = (f: FlightOffer) =>
+  `I'll take ${f.airline} ${f.flight_number} on ${shortDate(f.depart_at)}, ${clockTime(f.depart_at)} to ${clockTime(f.arrive_at)}.`;
 export const hotelChoice = (h: HotelOffer) => `I'll take ${h.name}.`;
 
 export function CardView({ card, onDecide, ...choose }: { card: Card; onDecide: Decide } & Choose) {

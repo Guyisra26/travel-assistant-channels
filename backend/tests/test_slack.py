@@ -367,7 +367,7 @@ def choose_values(blocks: list[dict]) -> list[str]:
 async def test_a_choose_click_marks_the_pick_then_answers_its_sentence_as_the_clicking_users_message(tmp_path):
     channel, script, message = await picks_message(tmp_path)
     value = choose_values(message["blocks"])[1]
-    assert value == "I'll take Air France AF 681 on Mon 7 Dec."
+    assert value == "I'll take Air France AF 681 on Mon 7 Dec, 17:45 to 00:15."
     client = RecordingClient()
     await channel.handle_choice(value, "T1", "U1", "D1", message, client)
     marked, placeholder, *_, final = client.calls

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { CardView, proposalChip, timeLeft, tripChip } from './cards';
-import type { Card } from './types';
+import { CardView, flightChoice, proposalChip, timeLeft, tripChip } from './cards';
+import type { Card, FlightOffer } from './types';
 
 const render = (card: unknown, choose: { answer?: string | null; live?: boolean } = {}) =>
   renderToStaticMarkup(<CardView card={card as Card} {...choose} onChoose={() => {}} onDecide={async () => null} disabled={false} />);
@@ -40,7 +40,10 @@ describe('CardView', () => {
   });
 
   it('marks the chosen pick and drops the other Choose buttons', () => {
-    const html = render(picks, { live: false, answer: "I'll take EL AL LY 2373 on Tue 8 Dec." });
+    const second = { ...picks.picks[1], offer: { ...picks.picks[1].offer, flight_number: picks.picks[0].offer.flight_number, arrive_at: '2026-12-08T19:05:00' } };
+    const sameFirstFlight = { ...picks, picks: [picks.picks[0], second] }; // one first flight, two connections
+    const html = render(sameFirstFlight, { live: false, answer: flightChoice(second.offer as FlightOffer) });
+    expect(html.match(/Chosen/g)).toHaveLength(1);
     expect(html).toContain('Chosen');
     expect(html).not.toContain('>Choose<');
   });
@@ -50,7 +53,7 @@ describe('CardView', () => {
     const html = render(booked, { live: true });
     expect(html).toContain('On your trip');
     expect(html.match(/>Choose</g)).toHaveLength(1);
-    expect(render(booked, { live: false, answer: "I'll take EL AL LY 2371 on Tue 8 Dec." })).not.toContain('Chosen');
+    expect(render(booked, { live: false, answer: flightChoice(picks.picks[0].offer as FlightOffer) })).not.toContain('Chosen');
   });
 
   it('has no Choose buttons in an older reply the user did not choose from', () => {

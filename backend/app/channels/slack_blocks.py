@@ -161,8 +161,9 @@ def _hotel_title(offer: dict) -> str:
 
 
 def _flight_choice(offer: dict) -> str:
-    day = datetime.fromisoformat(offer["depart_at"])
-    return f"I'll take {offer['airline']} {offer['flight_number']} on {day:%a} {day.day} {day:%b}."
+    day, lands = datetime.fromisoformat(offer["depart_at"]), datetime.fromisoformat(offer["arrive_at"])
+    # With both times: two itineraries can start with the same flight and differ only in the connection.
+    return f"I'll take {offer['airline']} {offer['flight_number']} on {day:%a} {day.day} {day:%b}, {day:%H:%M} to {lands:%H:%M}."
 
 
 def _hotel_choice(offer: dict) -> str:
