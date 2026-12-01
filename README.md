@@ -171,7 +171,7 @@ Limits:
 
 | What fails | What the user gets |
 |---|---|
-| the model, a tool or the 90 s timeout | an apology marked as an error; the user's message is kept; nothing enters the model's memory |
+| the model, a tool or the 90 s timeout | an apology marked as an error, with no cards; the user's message is kept; nothing enters the model's memory; a proposal made in that turn is cancelled |
 | the connection drops mid-reply (web) | "the reply is on its way"; the page re-reads history, no resend |
 | bad input to a tool (unknown city, past date, checkout before check-in) | the model is told what was wrong and asks the user |
 | the flight API (network, 20 s timeout, HTTP error, searches used up, no flights) | sample flights for that search, marked "Sample data"; the server log says why |

@@ -336,6 +336,48 @@ async def test_after_a_confirm_the_next_turn_tells_the_model_the_current_state(t
     assert f"Trip {trip.id}" in last and trip.confirmation_code in last and "Status: booked" in last
 
 
+async def test_a_failed_turn_leaves_no_pending_proposal_behind(tmp_path):
+    # The proposal is made, then the model keeps proposing an offer it never saw until the tool's retries run out.
+    script = scripted(
+        ToolCallPart("search_hotels", HOTEL_ARGS),
+        "Which hotel?",
+        ToolCallPart("propose_trip", {"hotel_offer_id": in_policy_hotel_id()}),
+        ToolCallPart("propose_trip", {"hotel_offer_id": "made-up"}),
+    )
+    runner = make_runner(tmp_path, script.model)
+    await runner.run_turn("web:u1", "hotels in Berlin")
+    seen = []
+    reply = await runner.run_turn("web:u1", "book the best one", seen.append)
+    [proposal] = [e.card for e in seen if isinstance(e, CardReady) and e.card["kind"] == "trip_proposal"]
+    assert reply == Reply(APOLOGY, ok=False, cards=[])
+    # The user has no card to confirm it with, so it must not wait as pending.
+    booking = booking_of(tmp_path)
+    assert booking.card("web:u1", proposal["proposal_id"])["status"] == "cancelled"
+    assert booking.newest_pending("web:u1") is None
+    assert "Pending proposals" not in booking.state_for("web:u1")
+
+
+async def test_a_failed_turn_still_gets_the_apology_when_cancelling_its_proposal_fails(tmp_path):
+    class BrokenCancel(Booking):
+        def cancel(self, user_id, proposal_id):
+            raise RuntimeError("database is locked")
+
+    script = scripted(
+        ToolCallPart("search_hotels", HOTEL_ARGS),
+        ToolCallPart("propose_trip", {"hotel_offer_id": in_policy_hotel_id()}),
+        ToolCallPart("propose_trip", {"hotel_offer_id": "made-up"}),
+    )
+    runner = Runner(
+        agent=build_agent(script.model),
+        conversations=Conversations(connect(tmp_path / "t.db")),
+        catalog=Catalog(FallbackProvider()),
+        booking=BrokenCancel(Bookings(connect(tmp_path / "t.db")), now=lambda: datetime(2026, 11, 29, 10, tzinfo=UTC)),
+        today=lambda: date(2026, 11, 29),
+    )
+    assert await runner.run_turn("web:u1", "book the best hotel") == Reply(APOLOGY, ok=False)
+    assert [(m.text, m.status) for m in stored(tmp_path).history("web:u1")][-1] == (APOLOGY, "error")
+
+
 async def test_tools_run_on_the_event_loop_thread_so_the_database_is_never_used_from_two_threads(tmp_path):
     # A real model may call two tools in one step. Tools that ran in worker threads
     # would then use the one SQLite connection at the same time, which fails.

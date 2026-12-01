@@ -40,6 +40,13 @@ describe('chatReducer', () => {
     expect(retryText(state.messages)).toBeNull();
   });
 
+  it('shows no cards with a reply that ended in an error, the same as after a reload', () => {
+    const errored = run(initialState, { type: 'CUSTOM', name: 'card', value: card }, { type: 'RUN_ERROR', message: 'Something went wrong.' });
+    expect(errored.messages.at(-1)).toMatchObject({ status: 'error', cards: [] });
+    const failed = chatReducer(run(initialState, { type: 'CUSTOM', name: 'card', value: card }), { type: 'failed', message: 'Network down.' });
+    expect(failed.messages.at(-1)).toMatchObject({ status: 'error', cards: [] });
+  });
+
   it('reads a history message marked rate_limited as a rate-limit message', () => {
     const limited: ServerMessage = { id: 2, role: 'assistant', text: 'Please wait.', status: 'error', created_at: '', cards: [], rate_limited: true };
     const state = chatReducer(initialState, { type: 'history_loaded', messages: [limited], hasMore: false, earlier: false });

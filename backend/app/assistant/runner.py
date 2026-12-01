@@ -107,9 +107,10 @@ class Runner:
         The user's message is always saved for display. If anything fails, the
         user gets an apology, which is saved for display with status "error",
         and nothing enters the model's context, so a failed turn leaves no
-        half-finished messages for the model to see. Past RATE_LIMIT turns in
-        RATE_WINDOW seconds the model is not called: the user gets TOO_FAST, saved
-        the same way.
+        half-finished messages for the model to see. Any proposal the failed
+        turn made is cancelled, as the user has no card to confirm it with.
+        Past RATE_LIMIT turns in RATE_WINDOW seconds the model is not called:
+        the user gets TOO_FAST, saved the same way.
 
         `on_event` is told of each tool call and each card while the turn runs.
         """
@@ -124,8 +125,8 @@ class Runner:
                 user_id=key, channel=key.split(":", 1)[0], catalog=self._catalog, booking=self._booking, today=self._today()
             )
             history = self._conversations.context(key)
+            reply, new_messages, cards = "", [], []
             try:
-                reply, new_messages, cards = "", [], []
                 # Past the limit the run is cancelled and raises TimeoutError, which takes the apology path below.
                 async with asyncio.timeout(self._turn_timeout), self._agent.run_stream_events(
                     text, message_history=history, deps=deps
@@ -149,10 +150,20 @@ class Runner:
                             new_messages = event.result.new_messages()
             except Exception:  # a channel must always get an answer back
                 log.exception("turn_failed conversation=%s", key)
+                self._cancel_proposals(key, cards)
                 self._conversations.add_message(key, "assistant", APOLOGY, status="error")
                 return Reply(APOLOGY, ok=False)
             self._conversations.save_turn(key, new_messages, reply, cards)
             return Reply(reply, ok=True, cards=cards)
+
+    def _cancel_proposals(self, key: str, cards: list[dict]) -> None:
+        """Cancel the proposals a failed turn made: its reply has no cards, so the user could never confirm them."""
+        for card in cards:
+            if card["kind"] == "trip_proposal":
+                try:
+                    self._booking.cancel(key, card["proposal_id"])
+                except Exception:  # the user must still get the apology
+                    log.exception("cancel_failed conversation=%s proposal=%s", key, card["proposal_id"])
 
     def start_new_conversation(self, key: str) -> None:
         """Start afresh: the model forgets what was said so far, and the user is shown only what comes next."""

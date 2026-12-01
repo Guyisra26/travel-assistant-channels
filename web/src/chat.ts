@@ -93,7 +93,8 @@ function applyEvent(state: ChatState, run: Run, event: AguiEvent): ChatState {
 }
 
 function finish(state: ChatState, run: Run, text: string, status: 'ok' | 'error' | 'rate_limited'): ChatState {
-  const reply: Message = { id: nextId(), role: 'assistant', text, status, cards: run.cards };
+  // A failed reply is saved with no cards (the server also cancels its proposals), so a reload shows none either.
+  const reply: Message = { id: nextId(), role: 'assistant', text, status, cards: status === 'ok' ? run.cards : [] };
   return { ...state, messages: [...state.messages, reply], run: null };
 }
 
