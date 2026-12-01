@@ -109,7 +109,7 @@ What this buys: a new channel is one file in `channels/`; a real flight provider
 |---|---|
 | `search_flights`, `search_hotels` | up to three picks, each with a label, a reason and its policy result |
 | `get_my_trips`, `get_my_expenses` | read the user's own data |
-| `propose_trip`, `propose_trip_update`, `propose_trip_cancellation` | create a *pending* proposal; nothing is booked, changed or cancelled. `propose_trip_update` adds a missing flight or hotel to a booked trip, or replaces one |
+| `propose_trip`, `propose_trip_update`, `propose_trip_cancellation` | create a *pending* proposal; nothing is booked, changed or cancelled. `propose_trip_update` adds missing flights or the hotel to a booked trip, or replaces them: every item that must move together goes in one call, so one proposal and one confirm |
 
 A tool that gets a bad input does not crash. It answers the model with a sentence that says what was wrong and what to do next ("Unknown location ... Ask the user which city they mean").
 
@@ -129,6 +129,7 @@ A tool result becomes a card (plain data) in `cards.py`. The web draws it with R
 | Cards built by code from tool results | no invented prices on screen | letting the model write the list needs no card code but can be wrong |
 | Policy in code, three levels: ok, soft (needs a business reason, goes to manager review), hard (refused) | exact and testable | a prompt rule is flexible and unreliable |
 | A proposal is a snapshot with an expiry (30 minutes, never past departure) and an atomic confirm | the user confirms exactly what they saw; a double click books once | re-pricing at confirm time is closer to real life and needs a "price changed" flow |
+| A dependent change of a booked trip (a later outbound and the later hotel it needs) is one proposal and one confirm; every rule is checked on the trip with all its new items | both happen or neither | one proposal per item is simpler, but between two confirms the trip is half-updated |
 | One search per message, enforced in code | flights, return and hotel in one reply was a dead end: choosing one closed the others | fully code-driven steps (see improvements) |
 | Slack over the Events API on HTTP | same server and URL as the web, works on any host | Socket Mode needs no public URL but a second long-lived connection |
 | Server-sent events with the AG-UI event format | the user sees "Searching flights" while the turn runs | a plain request is less code and shows nothing until the end |
@@ -177,7 +178,7 @@ Tests are focused on these paths: `test_runner.py` (failed turn, timeout, rate l
 - Manager review is a status; there is no manager side.
 - The rate limit is per conversation, not per IP.
 - Flight times without a time zone are read as UTC.
-- Every update of a booked trip is stored under the older kind name `flight_change`; the changed item (outbound, return, hotel) is a separate field. Renaming it needs a migration of the live table.
+- Every update of a booked trip is stored under the older kind name `flight_change`; the changed items (outbound, return, hotel) are a separate field. Renaming it needs a migration of the live table.
 
 ## What I would improve
 
