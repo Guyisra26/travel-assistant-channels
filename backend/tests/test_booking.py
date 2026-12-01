@@ -429,6 +429,7 @@ def test_the_card_of_a_pending_proposal(booking):
         "confirmation_code": None,
         "simulated": True,
         "proposal_kind": "trip",
+        "variant": "trip",
         "trip_id": None,
         "difference_cents": None,
         "changes": [],
@@ -805,8 +806,8 @@ def test_the_card_of_a_flight_change_shows_the_plan_after_it_and_what_it_replace
     trip = book_round_trip(booking)
     proposal_id = booking.propose_trip_update(ALICE, trip.id, outbound_offer_id=CHEAPER_OUT.id).proposal.id
     card = booking.card(ALICE, proposal_id)
-    assert {k: card[k] for k in ("kind", "status", "proposal_kind", "trip_id", "difference_cents", "changes")} == {
-        "kind": "trip_proposal", "status": "pending", "proposal_kind": "flight_change", "trip_id": trip.id,
+    assert {k: card[k] for k in ("kind", "status", "proposal_kind", "variant", "trip_id", "difference_cents", "changes")} == {
+        "kind": "trip_proposal", "status": "pending", "proposal_kind": "flight_change", "variant": "flight_change", "trip_id": trip.id,
         "difference_cents": -4_000, "changes": [{"item": "outbound", "previous": OUT.model_dump(mode="json")}],
     }
     assert (card["outbound"], card["return_flight"], card["hotel"]) == (
@@ -823,8 +824,8 @@ def test_the_card_of_a_cancellation_shows_the_trip_and_its_refund(booking):
     trip = book_round_trip(booking)
     proposal_id = booking.propose_trip_cancellation(ALICE, trip.id).proposal.id
     card = booking.card(ALICE, proposal_id)
-    assert {k: card[k] for k in ("proposal_kind", "trip_id", "difference_cents", "changes")} == {
-        "proposal_kind": "trip_cancellation", "trip_id": trip.id, "difference_cents": -47_000, "changes": [],
+    assert {k: card[k] for k in ("proposal_kind", "variant", "trip_id", "difference_cents", "changes")} == {
+        "proposal_kind": "trip_cancellation", "variant": "trip_cancellation", "trip_id": trip.id, "difference_cents": -47_000, "changes": [],
     }
     assert (card["outbound"], card["hotel"], card["total_cents"]) == (OUT.model_dump(mode="json"), HOTEL.model_dump(mode="json"), 47_000)
     assert card["policy"] == {"level": "ok", "violations": []}
@@ -1026,8 +1027,8 @@ def test_an_added_flight_expires_when_it_departs(booking, clock, store):
 def test_the_card_of_an_addition_has_no_previous_item_and_the_added_price_as_its_difference(booking):
     trip = book(booking, flight_offer_id=OUT.id)
     card = booking.card(ALICE, booking.propose_trip_update(ALICE, trip.id, return_flight_offer_id=BACK.id).proposal.id)
-    assert {k: card[k] for k in ("proposal_kind", "changes", "difference_cents", "total_cents", "title", "dates")} == {
-        "proposal_kind": "flight_change", "changes": [{"item": "return", "previous": None}], "difference_cents": 18_000,
+    assert {k: card[k] for k in ("proposal_kind", "variant", "changes", "difference_cents", "total_cents", "title", "dates")} == {
+        "proposal_kind": "flight_change", "variant": "add_return", "changes": [{"item": "return", "previous": None}], "difference_cents": 18_000,
         "total_cents": 39_000, "title": "Tel Aviv to Berlin", "dates": "7–9 Dec 2026",
     }
     assert (card["outbound"], card["return_flight"]) == (OUT.model_dump(mode="json"), BACK.model_dump(mode="json"))
@@ -1036,8 +1037,8 @@ def test_the_card_of_an_addition_has_no_previous_item_and_the_added_price_as_its
 def test_the_card_of_a_hotel_change_shows_the_hotel_it_replaces(booking):
     trip = book(booking, **ROUND_WITH_HOTEL)
     card = booking.card(ALICE, booking.propose_trip_update(ALICE, trip.id, hotel_offer_id=OTHER_HOTEL.id).proposal.id)
-    assert {k: card[k] for k in ("changes", "difference_cents", "total_cents")} == {
-        "changes": [{"item": "hotel", "previous": HOTEL.model_dump(mode="json")}], "difference_cents": 2_000, "total_cents": 49_000,
+    assert {k: card[k] for k in ("variant", "changes", "difference_cents", "total_cents")} == {
+        "variant": "hotel_change", "changes": [{"item": "hotel", "previous": HOTEL.model_dump(mode="json")}], "difference_cents": 2_000, "total_cents": 49_000,
     }
     assert card["hotel"] == OTHER_HOTEL.model_dump(mode="json")
 
@@ -1054,6 +1055,7 @@ def test_state_for_says_what_each_pending_update_does(booking):
     state = booking.state_for(ALICE)
     for proposal_id, line in lines.items():
         assert f"- Proposal {proposal_id}: {line}," in state
+    assert [booking.card(ALICE, proposal_id)["variant"] for proposal_id in lines] == ["add_outbound", "add_return", "add_hotel", "hotel_change"]
 
 
 @pytest.mark.parametrize("key", ["leg", "item"], ids=["before trip updates", "before several items"])
@@ -1197,8 +1199,8 @@ def test_the_card_and_the_state_of_an_update_of_several_items(booking):
     proposal_id = booking.propose_trip_update(ALICE, trip.id, outbound_offer_id=CHEAPER_OUT.id, hotel_offer_id=OTHER_HOTEL.id).proposal.id
     additions = booking.propose_trip_update(ALICE, out_only.id, return_flight_offer_id=BACK.id, hotel_offer_id=HOTEL.id).proposal.id
     card = booking.card(ALICE, proposal_id)
-    assert {k: card[k] for k in ("proposal_kind", "changes", "difference_cents", "total_cents", "title", "dates")} == {
-        "proposal_kind": "flight_change",
+    assert {k: card[k] for k in ("proposal_kind", "variant", "changes", "difference_cents", "total_cents", "title", "dates")} == {
+        "proposal_kind": "flight_change", "variant": "trip_update",
         "changes": [{"item": "outbound", "previous": SUNDAY_OUT.model_dump(mode="json")}, {"item": "hotel", "previous": EARLY_HOTEL.model_dump(mode="json")}],
         "difference_cents": -2_000, "total_cents": 45_000, "title": "Tel Aviv to Berlin", "dates": "7–9 Dec 2026",
     }

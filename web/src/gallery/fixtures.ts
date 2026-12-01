@@ -128,10 +128,10 @@ const baseProposal = (): TripProposal => ({
   title: 'Tel Aviv to Berlin',
   dates: '8–11 Dec 2026',
   proposal_kind: 'trip',
+  variant: 'trip',
   trip_id: null,
   difference_cents: null,
-  changed_item: null,
-  previous: null,
+  changes: [],
   status: 'pending',
   outbound,
   return_flight: back,
@@ -153,6 +153,7 @@ function proposalIn(kind: TripProposal['proposal_kind'], status: (typeof STATES)
   const p = baseProposal();
   p.proposal_id = `p-${kind}-${status}`;
   p.proposal_kind = kind;
+  p.variant = kind;
   p.status = status;
   if (status === 'expired') p.expires_at = anHourAgo();
   if (status === 'confirmed') p.confirmation_code = 'SIM-BER-4821';
@@ -163,8 +164,7 @@ function proposalIn(kind: TripProposal['proposal_kind'], status: (typeof STATES)
   }
   if (kind === 'flight_change') {
     p.trip_id = 7;
-    p.changed_item = 'outbound';
-    p.previous = outbound;
+    p.changes = [{ item: 'outbound', previous: outbound }];
     p.outbound = later;
     p.difference_cents = later.price_cents - outbound.price_cents;
     p.total_cents += p.difference_cents;
@@ -181,7 +181,7 @@ export const proposals = (['trip', 'flight_change', 'trip_cancellation'] as cons
   cards: STATES.filter((s) => s !== 'sent_for_review' || kind === 'trip').map((status) => ({ status, card: proposalIn(kind, status) })),
 }));
 
-/** More updates of a booked trip. Like a flight change they are stored as a flight_change; their changes (or, saved earlier, changed_item and previous) tell them apart. */
+/** More updates of a booked trip. Like a flight change they are stored as a flight_change; their variant tells them apart. */
 const otherStay = hotel({ id: 'h-ibis', name: 'ibis Berlin Mitte', nightly_cents: 8900, total_cents: 26700, rating: 3.6, distance_to_center_km: 2.1 });
 const tripUpdate = (status: 'pending' | 'confirmed', id: string, change: Partial<TripProposal>): TripProposal => ({
   ...proposalIn('trip', status),
@@ -192,10 +192,10 @@ const tripUpdate = (status: 'pending' | 'confirmed', id: string, change: Partial
 });
 // The trip had its outbound only: the return is added, so nothing is replaced and the difference is the new fare.
 const addReturn = (status: 'pending' | 'confirmed') =>
-  tripUpdate(status, 'add-return', { changed_item: 'return', previous: null, hotel: null, difference_cents: back.price_cents, total_cents: outbound.price_cents + back.price_cents });
+  tripUpdate(status, 'add-return', { variant: 'add_return', changes: [{ item: 'return', previous: null }], hotel: null, difference_cents: back.price_cents, total_cents: outbound.price_cents + back.price_cents });
 const hotelChange = (status: 'pending' | 'confirmed') =>
   tripUpdate(status, 'hotel-change', {
-    changed_item: 'hotel', previous: stay, hotel: otherStay, difference_cents: otherStay.total_cents - stay.total_cents,
+    variant: 'hotel_change', changes: [{ item: 'hotel', previous: stay }], hotel: otherStay, difference_cents: otherStay.total_cents - stay.total_cents,
     total_cents: outbound.price_cents + back.price_cents + otherStay.total_cents,
   });
 // The outbound moves a day later and the hotel with it: one proposal, one confirm.
@@ -204,6 +204,7 @@ const shorterStay = hotel({ id: 'h-motel-one-9', check_in: '2026-12-09', total_c
 const outboundAndHotel = (status: 'pending' | 'confirmed') =>
   tripUpdate(status, 'trip-update', {
     dates: '9–11 Dec 2026',
+    variant: 'trip_update',
     changes: [{ item: 'outbound', previous: outbound }, { item: 'hotel', previous: stay }],
     outbound: nextDay, hotel: shorterStay,
     difference_cents: nextDay.price_cents - outbound.price_cents + shorterStay.total_cents - stay.total_cents,
@@ -218,9 +219,9 @@ export const tripUpdates = [
 /** A booking outside policy, before the user decides: the button sends it for review. */
 export const pendingOutsidePolicy: TripProposal = { ...proposalIn('trip', 'pending'), policy: soft, proposal_id: 'p-soft' };
 
-/** A proposal saved before titles, kinds and durations existed. */
+/** A proposal saved before titles and durations existed. */
 export const olderProposal: TripProposal = (() => {
-  const { title: _t, dates: _d, proposal_kind: _k, ...rest } = proposalIn('trip', 'pending');
+  const { title: _t, dates: _d, ...rest } = proposalIn('trip', 'pending');
   return { ...rest, proposal_id: 'p-old', outbound: { ...outbound, duration_minutes: undefined }, return_flight: null, hotel: null, total_cents: outbound.price_cents };
 })();
 

@@ -19,7 +19,7 @@ const hotel = (id: string, name: string, total_cents: number) => ({
 const proposal = (extra: object) => ({
   kind: 'trip_proposal', proposal_id: 'p1', status: 'pending', outbound: flight('f1', 'LY2371', 30000), return_flight: null, hotel: null,
   total_cents: 61100, currency: 'EUR', policy: { level: 'ok', violations: [] }, business_reason: null,
-  expires_at: '2099-01-01T00:00:00Z', confirmation_code: null, simulated: true, ...extra,
+  expires_at: '2099-01-01T00:00:00Z', confirmation_code: null, simulated: true, proposal_kind: 'trip', variant: 'trip', changes: [], ...extra,
 });
 
 describe('CardView', () => {
@@ -66,14 +66,8 @@ describe('CardView', () => {
     expect(html).toContain('Expires in 30 min');
   });
 
-  it('reads a stored proposal with no proposal_kind as a booking', () => {
-    const html = render(proposal({}));
-    expect(html).toContain('Trip proposal');
-    expect(html).toContain('Confirm booking');
-  });
-
   it('shows the replaced flight and the signed fare difference for a change', () => {
-    const html = render(proposal({ proposal_kind: 'flight_change', trip_id: 3, changed_leg: 'outbound', difference_cents: 4000, previous_flight: flight('f0', 'LY2373', 26000) }));
+    const html = render(proposal({ proposal_kind: 'flight_change', variant: 'flight_change', trip_id: 3, changes: [{ item: 'outbound', previous: flight('f0', 'LY2373', 26000) }], difference_cents: 4000 }));
     expect(html).toContain('Flight change');
     expect(html).not.toMatch(/trip 3/i); // the id is internal: the model's, never the user's
     expect(html).toContain('LY2373');
@@ -82,7 +76,7 @@ describe('CardView', () => {
   });
 
   it('shows the refund for a cancellation', () => {
-    const html = render(proposal({ proposal_kind: 'trip_cancellation', trip_id: 3, difference_cents: -61100 }));
+    const html = render(proposal({ proposal_kind: 'trip_cancellation', variant: 'trip_cancellation', trip_id: 3, difference_cents: -61100 }));
     expect(html).toContain('Refund');
     expect(html).toContain('€611');
     expect(html).toContain('Keep trip');
@@ -97,20 +91,13 @@ describe('CardView', () => {
   });
 
   it('strikes the replaced flight through next to the new one', () => {
-    const html = render(proposal({ proposal_kind: 'flight_change', changed_leg: 'outbound', difference_cents: 4000, previous_flight: flight('f0', 'LY 2373', 26000) }));
+    const html = render(proposal({ proposal_kind: 'flight_change', variant: 'flight_change', changes: [{ item: 'outbound', previous: flight('f0', 'LY 2373', 26000) }], difference_cents: 4000 }));
     expect(html).toMatch(/<del>EL AL LY 2373/);
-  });
-
-  it('draws a flight change card saved in an older shape (changed_item or changed_leg) exactly like a new one', () => {
-    const was = flight('f0', 'LY 2373', 26000);
-    const now = render(proposal({ proposal_kind: 'flight_change', changes: [{ item: 'outbound', previous: was }], difference_cents: 4000 }));
-    expect(render(proposal({ proposal_kind: 'flight_change', changed_item: 'outbound', previous: was, difference_cents: 4000 }))).toBe(now);
-    expect(render(proposal({ proposal_kind: 'flight_change', changed_leg: 'outbound', previous_flight: was, difference_cents: 4000 }))).toBe(now);
   });
 
   it('draws an update of several items as one trip update: each replaced item struck, the difference once', () => {
     const html = render(proposal({
-      proposal_kind: 'flight_change', trip_id: 3, hotel: hotel('h1', 'New Inn', 10000), difference_cents: 6000,
+      proposal_kind: 'flight_change', variant: 'trip_update', trip_id: 3, hotel: hotel('h1', 'New Inn', 10000), difference_cents: 6000,
       changes: [{ item: 'outbound', previous: flight('f0', 'LY 2373', 26000) }, { item: 'hotel', previous: hotel('h0', 'Old Inn', 8000) }],
     }));
     expect(html).toContain('Trip update');
@@ -125,7 +112,7 @@ describe('CardView', () => {
 
   it('titles an added return flight as an addition, with no replaced item and what it adds', () => {
     const back = { ...flight('f2', 'LY 2372', 18000), origin: 'BER', destination: 'TLV' };
-    const html = render(proposal({ proposal_kind: 'flight_change', trip_id: 3, changed_item: 'return', previous: null, return_flight: back, difference_cents: 18000 }));
+    const html = render(proposal({ proposal_kind: 'flight_change', variant: 'add_return', trip_id: 3, changes: [{ item: 'return', previous: null }], return_flight: back, difference_cents: 18000 }));
     expect(html).toContain('Add return flight');
     expect(html).not.toContain('Flight change');
     expect(html).not.toContain('<del>');
@@ -134,11 +121,11 @@ describe('CardView', () => {
   });
 
   it.each([['outbound', 'Add outbound flight'], ['hotel', 'Add hotel']])('titles an added %s as %s', (item, title) => {
-    expect(render(proposal({ proposal_kind: 'flight_change', changed_item: item, previous: null, hotel: hotel('h1', 'New Inn', 8000), difference_cents: 8000 }))).toContain(title);
+    expect(render(proposal({ proposal_kind: 'flight_change', variant: `add_${item}`, changes: [{ item, previous: null }], hotel: hotel('h1', 'New Inn', 8000), difference_cents: 8000 }))).toContain(title);
   });
 
   it('strikes the replaced hotel through for a hotel change', () => {
-    const html = render(proposal({ proposal_kind: 'flight_change', changed_item: 'hotel', previous: hotel('h0', 'Old Inn', 8000), hotel: hotel('h1', 'New Inn', 10000), difference_cents: 2000 }));
+    const html = render(proposal({ proposal_kind: 'flight_change', variant: 'hotel_change', changes: [{ item: 'hotel', previous: hotel('h0', 'Old Inn', 8000) }], hotel: hotel('h1', 'New Inn', 10000), difference_cents: 2000 }));
     expect(html).toContain('Hotel change');
     expect(html).toMatch(/<del>Old Inn/);
     expect(html).toContain('+€20');

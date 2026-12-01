@@ -74,23 +74,19 @@ def test_trips_and_expenses_cards_are_printed_as_one_line_each(tmp_path, capsys)
     assert expenses_line.strip() == f"[expenses] 2 expenses, total €{expenses['total_cents'] // 100}"
 
 
-def test_an_addition_and_an_older_change_card_say_what_confirm_does(tmp_path, capsys):
+def test_an_addition_and_a_change_card_say_what_confirm_does(tmp_path, capsys):
     booking, older, newer = booking_with_two_proposals(tmp_path)
     trip = booking.confirm(KEY, older).trip
     hotel = next(p.offer for p in Catalog(FallbackProvider()).hotels("Berlin", date(2026, 12, 7), date(2026, 12, 9)) if p.offer.total_cents < 30_000)
     booking.remember_offers(KEY, [hotel])
     addition = booking.card(KEY, booking.propose_trip_update(KEY, trip.id, hotel_offer_id=hotel.id).proposal.id)
     change = booking.card(KEY, booking.propose_trip_update(KEY, trip.id, outbound_offer_id=booking.card(KEY, newer)["outbound"]["id"]).proposal.id)
-    # A card saved before an update could set several items names its one item as changed_item and previous;
-    # one saved before hotels and additions, as changed_leg and previous_flight.
-    [only], saved = change["changes"], {k: v for k, v in change.items() if k != "changes"}
-    for card in (addition, change, saved | {"changed_item": "outbound", "previous": only["previous"]},
-                 saved | {"changed_leg": "outbound", "previous_flight": only["previous"]}):
+    for card in (addition, change):
         print_event(CardReady(tool_call_id="t1", card=card))
-    add_line, change_line, *saved_lines = capsys.readouterr().out.strip().split("\n")
+    add_line, change_line = capsys.readouterr().out.strip().split("\n")
     assert f"add the hotel, new total €{addition['total_cents'] // 100} (price difference +€{hotel.total_cents // 100})" in add_line
     assert add_line.endswith("type confirm to add")
-    assert saved_lines == [change_line, change_line] and "change the outbound flight" in change_line
+    assert "change the outbound flight" in change_line and "(fare difference" in change_line and change_line.endswith("type confirm to change")
 
 
 def test_an_update_of_several_items_is_printed_as_one_line_with_each_change(tmp_path, capsys):

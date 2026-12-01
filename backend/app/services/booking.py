@@ -46,7 +46,10 @@ SEARCH_HOTELS_AGAIN = "Search hotels for the dates of the flights and use an id 
 _TRIP_STATUS = {"booked": "booked", "sent_for_review": "sent for manager review", "cancelled": "cancelled"}
 _FIELD = {"outbound": "outbound", "return": "return_flight", "hotel": "hotel"}  # a trip update's item: its field in TripPlan
 _ITEM = {"outbound": "outbound flight", "return": "return flight", "hotel": "hotel"}
-_NOUN = {"trip": "proposal", "trip_cancellation": "cancellation"}
+_NOUN = {
+    "trip": "proposal", "trip_cancellation": "cancellation", "flight_change": "flight change", "hotel_change": "hotel change",
+    "add_outbound": "addition", "add_return": "addition", "add_hotel": "addition", "trip_update": "trip update",
+}
 
 
 class BookingError(Exception):
@@ -289,12 +292,21 @@ def _thing(change: TripChange) -> str:
     return "hotel" if change.item == "hotel" else "flight"
 
 
+def _variant(proposal: Proposal) -> str:
+    """What the proposal's card is drawn as: its kind or, for a trip update, what it changes or adds. Every channel picks its words by it."""
+    if proposal.kind != "flight_change" or not proposal.changes:
+        return proposal.kind
+    [change, *more] = proposal.changes
+    if more:
+        return "trip_update"
+    if change.previous is None:
+        return f"add_{change.item}"
+    return "hotel_change" if change.item == "hotel" else "flight_change"
+
+
 def _noun(proposal: Proposal) -> str:
     """The proposal in a sentence: "proposal", "flight change", "hotel change", "addition", "trip update" or "cancellation"."""
-    if proposal.kind == "flight_change":
-        [change, *more] = proposal.changes
-        return "trip update" if more else "addition" if change.previous is None else f"{_thing(change)} change"
-    return _NOUN[proposal.kind]
+    return _NOUN[_variant(proposal)]
 
 
 def _update_expense(plan: TripPlan, change: TripChange) -> str:
@@ -504,6 +516,7 @@ class Booking:
             "confirmation_code": trip.confirmation_code if trip else None,
             "simulated": True,
             "proposal_kind": proposal.kind,
+            "variant": _variant(proposal),
             "trip_id": proposal.trip_id,
             "difference_cents": _difference(proposal),
             # A trip update: each item it sets, and the offer it replaces (None: it adds the item). Empty for any other proposal.

@@ -54,26 +54,23 @@ export type TripItem = 'outbound' | 'return' | 'hotel';
 /** One item a trip update sets, and the offer it replaces (null: it adds the item). */
 export type TripChange = { item: TripItem; previous: FlightOffer | HotelOffer | null };
 
+/** What a proposal card is drawn as: its kind or, for an update of a trip, what it changes or adds. The server decides it. */
+export type Variant = ProposalKind | 'hotel_change' | 'add_outbound' | 'add_return' | 'add_hotel' | 'trip_update';
+
 /**
  * A trip the user can confirm or cancel. Its status is the server's; the browser only shows it.
  * outbound / return_flight / hotel are the plan after the change (for a cancellation: the plan being cancelled).
- * Cards stored before changes and cancellations existed have no proposal_kind and the fields after it: read them as a booking.
  */
 export type TripProposal = {
   kind: 'trip_proposal';
   proposal_id: string;
   title?: string; // "Tel Aviv to Berlin"; older cards have none
   dates?: string; // "8–11 Dec 2026"
-  proposal_kind?: ProposalKind;
+  proposal_kind: ProposalKind;
+  variant: Variant;
   trip_id?: number | null;
   difference_cents?: number | null; // price difference for an update (may be negative); minus the trip total for a cancellation
-  changes?: TripChange[]; // each item an update sets; empty for any other proposal
-  // Cards saved before an update could set several items name its one item with these instead.
-  changed_item?: TripItem | null;
-  previous?: FlightOffer | HotelOffer | null;
-  // Cards saved before hotels and additions name a changed flight with these instead.
-  changed_leg?: 'outbound' | 'return' | null;
-  previous_flight?: FlightOffer | null;
+  changes: TripChange[]; // each item an update sets; empty for any other proposal
   status: ProposalStatus;
   outbound: FlightOffer | null;
   return_flight: FlightOffer | null;

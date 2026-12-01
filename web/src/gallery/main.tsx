@@ -83,7 +83,7 @@ function Gallery() {
           </Section>
         ))}
         <Section title="Proposal: trip, pending, outside policy">{card(F.pendingOutsidePolicy)}</Section>
-        <Section title="Proposal: older card (no kind, title or dates)">{card(F.olderProposal)}</Section>
+        <Section title="Proposal: older card (no title or dates)">{card(F.olderProposal)}</Section>
 
         <Section title="Trips (booked, sent for review, cancelled, flight-only, hotel-only, no title)">{card(F.trips)}</Section>
         <Section title="Expenses, with a refund">{card(F.expenses)}</Section>

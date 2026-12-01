@@ -45,21 +45,19 @@ CONFIRM_ACTION, CANCEL_ACTION, PICK_ACTION = "proposal_confirm", "proposal_cance
 # in a header, 3000 in a text, 2000 in a button's value. Past one, Slack refuses the whole message.
 MAX_BLOCKS, HEADER_LIMIT, TEXT_LIMIT, VALUE_LIMIT = 49, 150, 3000, 2000
 TRIP_STATUS = {"booked": "Booked", "sent_for_review": "Sent for manager review", "cancelled": "Cancelled"}
-# Per kind of proposal: what a confirmed one did, and the label of its Confirm button.
-# A trip update (kind "flight_change") takes its title and its done words from UPDATE, or from SEVERAL when it sets more than one item.
-DONE = {"trip": "Booked", "trip_cancellation": "Trip cancelled"}
+# Per kind of proposal: the label of its Confirm button.
 CONFIRM_LABEL = {"trip": "Confirm", "flight_change": "Confirm change", "trip_cancellation": "Confirm cancellation"}
-TITLE = {"trip": "Trip proposal", "trip_cancellation": "Trip cancellation"}
-# A trip update, by the item it sets and whether it replaces one: its title, and what a confirmed one did.
-UPDATE = {
-    ("outbound", True): ("Flight change", "Flight changed"),
-    ("return", True): ("Flight change", "Flight changed"),
-    ("hotel", True): ("Hotel change", "Hotel changed"),
-    ("outbound", False): ("Add outbound flight", "Outbound flight added"),
-    ("return", False): ("Add return flight", "Return flight added"),
-    ("hotel", False): ("Add hotel", "Hotel added"),
+# Per variant of proposal (the server's, from what it changes or adds): its title, and what a confirmed one did.
+WORDS = {
+    "trip": ("Trip proposal", "Booked"),
+    "trip_cancellation": ("Trip cancellation", "Trip cancelled"),
+    "flight_change": ("Flight change", "Flight changed"),
+    "hotel_change": ("Hotel change", "Hotel changed"),
+    "add_outbound": ("Add outbound flight", "Outbound flight added"),
+    "add_return": ("Add return flight", "Return flight added"),
+    "add_hotel": ("Add hotel", "Hotel added"),
+    "trip_update": ("Trip update", "Trip updated"),
 }
-SEVERAL = ("Trip update", "Trip updated")
 # The words the web shows before a pick's policy message.
 POLICY_NOTE = {"soft": "Outside travel policy, needs a business reason.", "hard": "Not allowed by travel policy."}
 
@@ -181,27 +179,6 @@ _PROPOSAL_ITEMS = {
 }
 
 
-def changes(card: dict) -> list[tuple[str, dict | None]]:
-    """A trip update's changes: each item it sets ("outbound", "return" or "hotel") and the offer it replaces (None: it adds the item).
-
-    A card saved before an update could set several items names its one item as changed_item and previous; one
-    saved before hotels could be changed or items added, as changed_leg and previous_flight.
-    """
-    if "changes" in card:
-        return [(change["item"], change["previous"]) for change in card["changes"]]
-    if "changed_item" in card:
-        return [(card["changed_item"], card["previous"])]
-    return [(card["changed_leg"], card["previous_flight"])]
-
-
-def _title_and_done(card: dict) -> tuple[str, str]:
-    kind = card.get("proposal_kind", "trip")
-    if kind != "flight_change":
-        return TITLE[kind], DONE[kind]
-    [(item, previous), *more] = changes(card)
-    return SEVERAL if more else UPDATE[item, previous is not None]
-
-
 def _new_item(card: dict, item: str, previous: dict | None) -> str:
     """One item a trip update sets and, under it, the offer it replaces."""
     name, field, describe = _PROPOSAL_ITEMS[item]
@@ -210,16 +187,15 @@ def _new_item(card: dict, item: str, previous: dict | None) -> str:
 
 def _proposal(card: dict) -> list[dict]:
     """What it does and its money, each policy note, where it stands, and while it is pending, Confirm and Cancel."""
-    kind, currency, code = card.get("proposal_kind", "trip"), card["currency"], card["confirmation_code"]
+    kind, variant, currency, code = card["proposal_kind"], card["variant"], card["currency"], card["confirmation_code"]
     items = [f"*{name}* · {describe(card[field])}" for name, field, describe in _PROPOSAL_ITEMS.values() if card[field]]
     if kind == "flight_change":
-        changed, difference = changes(card), card["difference_cents"]
-        [(item, previous), *more] = changed
-        fare = not more and previous and item != "hotel"  # one flight replaced: a fare; anything else: a price
+        difference = card["difference_cents"]
+        verb = "Update" if variant == "trip_update" else "Add to" if variant.startswith("add_") else "Change"
         items = [
-            f"*{'Update' if more else 'Change' if previous else 'Add to'} trip {code}*",
-            *(_new_item(card, *change) for change in changed),
-            f"{'Fare' if fare else 'Price'} difference *{'+' if difference > 0 else ''}{money(difference, currency)}* · "
+            f"*{verb} trip {code}*",
+            *(_new_item(card, change["item"], change["previous"]) for change in card["changes"]),
+            f"{'Fare' if variant == 'flight_change' else 'Price'} difference *{'+' if difference > 0 else ''}{money(difference, currency)}* · "
             f"New total *{money(card['total_cents'], currency)}*",
         ]
     elif kind == "trip_cancellation":
@@ -227,7 +203,7 @@ def _proposal(card: dict) -> list[dict]:
     else:
         items.append(f"Total *{money(card['total_cents'], currency)}*")
     # Where and when, from the card; a card saved before it carried them shows the kind alone.
-    where = " · ".join(part for part in (_title_and_done(card)[0], card.get("title"), card.get("dates")) if part)
+    where = " · ".join(part for part in (WORDS[variant][0], card.get("title"), card.get("dates")) if part)
     blocks = [_header(where), _section("\n\n".join(items))]
     blocks += [_context(violation["message"]) for violation in card["policy"]["violations"]]
     if card["business_reason"]:
@@ -244,7 +220,7 @@ def _status(card: dict) -> str:
     if card["status"] == "pending":
         return f"Waiting for your confirmation. Expires at {datetime.fromisoformat(card['expires_at']).astimezone(UTC):%H:%M} UTC."
     return {
-        "confirmed": f"{_title_and_done(card)[1]}. Confirmation {code}.",
+        "confirmed": f"{WORDS[card['variant']][1]}. Confirmation {code}.",
         "sent_for_review": f"Sent for manager review. Confirmation {code}.",
         "cancelled": "Cancelled.",
         "expired": "Expired.",
@@ -253,7 +229,7 @@ def _status(card: dict) -> str:
 
 def _buttons(card: dict) -> dict:
     """Confirm and Cancel. Each carries the proposal id as its value; the click is checked against the clicking user."""
-    proposal_id, kind = card["proposal_id"], card.get("proposal_kind", "trip")
+    proposal_id, kind = card["proposal_id"], card["proposal_kind"]
     confirm = "Send for manager review" if card["policy"]["level"] == "soft" else CONFIRM_LABEL[kind]
     # Next to "Confirm cancellation", a plain "Cancel" would read as cancelling the trip.
     dismiss = "Keep trip" if kind == "trip_cancellation" else "Cancel"

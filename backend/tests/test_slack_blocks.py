@@ -311,16 +311,6 @@ def test_a_flight_change_shows_the_new_flight_what_it_replaces_and_the_fare_diff
     assert SIMULATED_BY_KIND["flight_change"] in shown
 
 
-@pytest.mark.parametrize(
-    "keys", [("changed_item", "previous"), ("changed_leg", "previous_flight")], ids=["before several items", "before trip updates"]
-)
-def test_a_flight_change_card_saved_in_an_older_shape_renders_the_same(keys):
-    card, _, _ = change_and_cancellation_cards()
-    [change] = card["changes"]
-    older = {k: v for k, v in card.items() if k != "changes"} | dict(zip(keys, (change["item"], change["previous"])))
-    assert blocks_for_reply("x", [older]) == blocks_for_reply("x", [card])
-
-
 def test_an_update_of_several_items_shows_each_new_item_what_it_replaces_and_one_difference():
     booking, flights, hotels = booking_with_offers()
     (old_out, new_out), (old_hotel, new_hotel) = (

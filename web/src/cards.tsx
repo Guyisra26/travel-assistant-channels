@@ -1,6 +1,6 @@
 // The cards a tool result becomes. Every value shown here comes from the card, never from the reply text.
 import { useEffect, useReducer, useState, type ReactNode } from 'react';
-import type { Card, Expense, FlightOffer, HotelOffer, PickLabel, PickPolicy, ProposalKind, Trip, TripChange, TripItem, TripProposal } from './types';
+import type { Card, Expense, FlightOffer, HotelOffer, PickLabel, PickPolicy, Trip, TripItem, TripProposal, Variant } from './types';
 import { carrierCode, clockTime, daysBetween, formatDuration, formatMoney, shortDate } from './format';
 
 const LABELS: Record<PickLabel, string> = {
@@ -322,25 +322,6 @@ function StatusChip({ chip }: { chip: Chip }) {
   return <span className={`shrink-0 rounded px-2 py-0.5 text-xs font-medium ${TONES[chip.tone]}`}>{chip.label}</span>;
 }
 
-/** What a proposal card is drawn as: its kind or, for an update of a trip, what it changes or adds. */
-type Variant = ProposalKind | 'hotel_change' | 'add_outbound' | 'add_return' | 'add_hotel' | 'trip_update';
-
-/** An update's changes. A card saved before an update could set several items names its one item; one saved before hotels and additions, a flight. */
-function changesOf(p: TripProposal): TripChange[] {
-  if (p.changes) return p.changes;
-  const item = p.changed_item ?? p.changed_leg;
-  return item ? [{ item, previous: p.previous ?? p.previous_flight ?? null }] : [];
-}
-
-function variantOf(p: TripProposal, changes: TripChange[]): Variant {
-  const kind = p.proposal_kind ?? 'trip';
-  if (kind !== 'flight_change' || changes.length === 0) return kind;
-  if (changes.length > 1) return 'trip_update';
-  const [{ item, previous }] = changes;
-  if (previous) return item === 'hotel' ? 'hotel_change' : 'flight_change';
-  return `add_${item}`;
-}
-
 /** A proposal's status as one word. Green only once the thing asked for is done: booked, changed, added, cancelled. */
 export function proposalChip(variant: Variant, status: TripProposal['status']): Chip {
   switch (status) {
@@ -466,12 +447,10 @@ function ProposalCard({ proposal: p, onDecide, disabled }: { proposal: TripPropo
   // The server marks a proposal expired after a while; grey it out here too once the time has passed.
   const status = p.status === 'pending' && Date.parse(p.expires_at) <= Date.now() ? 'expired' : p.status;
   const review = p.policy.level === 'soft';
-  const kind = p.proposal_kind ?? 'trip';
-  const changes = changesOf(p);
-  const variant = variantOf(p, changes);
+  const { proposal_kind: kind, variant } = p;
   const words = WORDING[variant];
   // A change's item says which kind of offer its `previous` is.
-  const was = (item: TripItem) => changes.find((c) => c.item === item)?.previous ?? null;
+  const was = (item: TripItem) => p.changes.find((c) => c.item === item)?.previous ?? null;
   // "Sample data" sits in the header when every item is sample data, else on the lines that are (live flights with a sample hotel).
   const items = [p.outbound, p.return_flight, p.hotel].filter((offer) => offer != null);
   const allSample = items.every((offer) => offer.source === 'fallback');

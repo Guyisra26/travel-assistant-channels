@@ -96,6 +96,7 @@ describe('proposal decisions', () => {
     kind: 'trip_proposal', proposal_id: 'p1', status, outbound: null, return_flight: null, hotel: null,
     total_cents: 30000, currency: 'EUR', policy: { level: 'ok', violations: [] }, business_reason: null,
     expires_at: '2026-11-29T20:00:00+00:00', confirmation_code: status === 'confirmed' ? 'ABC123' : null, simulated: true,
+    proposal_kind: 'trip', variant: 'trip', changes: [],
   });
   const withProposal = () =>
     run(initialState, { type: 'CUSTOM', name: 'card', value: proposal('pending') }, { type: 'TEXT_MESSAGE_CONTENT', messageId: 'm', delta: 'Here it is.' }, { type: 'RUN_FINISHED' });
