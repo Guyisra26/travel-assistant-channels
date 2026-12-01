@@ -207,3 +207,15 @@ def test_every_city_the_assistant_resolves_is_searched_by_its_airport_codes():
     query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(fetch.urls[0]).query))
     assert query["departure_id"].split(",") == [a.code for a in airports.resolve("London")]
     assert query["arrival_id"].split(",") == [a.code for a in airports.resolve("New York")]
+
+
+def test_a_real_answer_saved_from_serpapi_maps_whole():
+    # Saved from one live search on 2026-12-01 (TLV to every London airport), minus search_metadata. The other fixture is written from the docs.
+    answer = json.loads((Path(__file__).parent / "fixtures" / "serpapi_google_flights_tlv_lon_live.json").read_text())
+    london = ["LHR", "LGW", "LTN", "LCY", "STN", "SEN"]
+    offers = SerpApiProvider(KEY, FallbackProvider(), fetch=lambda url: answer).search_flights(["TLV"], london, DAY)
+    assert len(offers) == len(answer["best_flights"]) + len(answer["other_flights"]) == 11  # none unreadable
+    first = offers[0]
+    assert (first.id, first.origin, first.destination, first.price_cents, first.source) == ("FL-20261210-W95306", "TLV", "LTN", 7_800, "live")
+    # 21:30 in Tel Aviv to 00:55 in London is 3h25 on the clocks and 5h25 in the air.
+    assert (first.depart_at, first.arrive_at, first.duration_minutes) == (datetime(2026, 12, 10, 21, 30), datetime(2026, 12, 11, 0, 55), 325)
