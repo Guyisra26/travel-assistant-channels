@@ -242,7 +242,7 @@ function FlightPick({ label, reason, offer: f, policy, action, sample, showDate 
         <div className="flex min-w-0 items-center gap-3">
           <CarrierBadge flightNumber={f.flight_number} />
           <div className="min-w-0">
-            <p className="line-clamp-2 text-xs font-medium" title={f.airline}>
+            <p className="text-xs font-medium" title={f.airline}>
               {f.airline}
             </p>
             <p className="text-xs text-muted">
