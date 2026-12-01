@@ -4,6 +4,8 @@
 **/node_modules
 **/dist
 **/data
+# Not the local database: the airport and city file the app reads at start.
+!backend/app/data
 **/__pycache__
 **/.pytest_cache
 *.pdf

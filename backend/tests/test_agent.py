@@ -216,7 +216,7 @@ async def test_unknown_city_is_sent_back_to_the_model_not_raised():
     call = ToolCallPart("search_hotels", {"city": "Atlantis", "check_in": "2026-12-07", "check_out": "2026-12-09"})
     result = await build_agent(scripted(call, "Which city did you mean?").model).run("hotels in Atlantis", deps=deps())
     assert 'Unknown location: "Atlantis"' in retry_prompts(result)[0]
-    assert "Supported cities: Amsterdam, Athens, Barcelona, Berlin," in retry_prompts(result)[0]
+    assert "is not a city or airport code we know. Ask the user which city or airport they mean." in retry_prompts(result)[0]
     assert result.output == "Which city did you mean?"
 
 

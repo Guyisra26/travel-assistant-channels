@@ -83,7 +83,7 @@ For web development with hot reload: `cd web && npm run dev` (it proxies `/api` 
 - **Web**: open the live link. No sign-in. Each browser is its own user.
 - **Slack**: TODO (Guy): how reviewers reach the bot (invite to `guy-travel-demo`, then open a DM with "Travel Assistant").
 - Things to try: "Flights from Tel Aviv to Berlin on December 7", then "the cheapest one", then the return and a hotel, then Confirm. Then "my trips", "move my outbound flight to December 8", "change the hotel", "cancel that trip". Book a one-way flight and then "add a return flight to my Berlin trip".
-- Supported cities are a fixed list of 20 (ask for an unknown city and the assistant lists them).
+- Any city with a commercial airport works, by name (English or Hebrew), city code or airport code: "Budapest", "NYC", "EWR". A name several cities share means the best-known one ("London" is London, England); an airport code reaches the others.
 
 ## Architecture
 
@@ -168,7 +168,8 @@ Tests are focused on these paths: `test_runner.py` (failed turn, timeout, rate l
 
 ## Known limitations
 
-- Sample data only, 20 cities, one traveller, economy.
+- Sample data only, one traveller, economy.
+- A city with no airport of its own shares the name of the city whose airport it uses: hotels "in Newark" are New York hotels.
 - No real sign-in. The web identity is a signed cookie per browser.
 - Web and Slack identities are not linked.
 - The order of the steps (outbound, return, hotel) is set by the prompt. The code only enforces one search per message.
@@ -179,6 +180,10 @@ Tests are focused on these paths: `test_runner.py` (failed turn, timeout, rate l
 - The rate limit is per conversation, not per IP.
 - Flight times without a time zone are read as UTC.
 - Every update of a booked trip is stored under the older kind name `flight_change`; the changed items (outbound, return, hotel) are a separate field. Renaming it needs a migration of the live table.
+
+## Data and credits
+
+Cities and airports come from [OpenTravelData](https://github.com/opentraveldata/opentraveldata) (`optd_por_public.csv`, which builds on GeoNames and Wikipedia), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changes made: kept only active airports that have a page rank (no seaplane bases) and the cities they serve, a few columns, and lower-cased English and Hebrew names; the 20 cities the app started with keep their earlier names ("New York", not "New York City"). The result is `backend/app/data/airports.csv`, made by `backend/scripts/build_airports.py` (its docstring says how to refresh it). No lookup calls an API.
 
 ## What I would improve
 

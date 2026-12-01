@@ -1076,6 +1076,21 @@ def test_a_flight_change_stored_in_an_older_shape_still_loads_renders_and_confir
     assert store.expenses(ALICE)[-1]["description"] == "Flight change TLV-BER: fare difference"
 
 
+# Cities whose OpenTravelData name differs from the one trips were stored with ("New York City", "Frankfurt am Main", "Zürich").
+@pytest.mark.parametrize(
+    ("airport", "city"),
+    [("JFK", "New York"), ("FRA", "Frankfurt"), ("ZRH", "Zurich"), ("AMS", "Amsterdam"), ("YYZ", "Toronto"), ("ORD", "Chicago")],
+)
+def test_a_trip_stored_with_the_first_city_names_keeps_its_title_and_accepts_an_update(booking, airport, city):
+    out = flight(f"FL-OUT-{airport}", 21_000, destination=airport)
+    back = flight(f"FL-BACK-{airport}", 18_000, origin=airport, destination="TLV")
+    stay = HOTEL.model_copy(update={"id": f"HT-{airport}", "city": city})  # a hotel offer stores its city as text
+    booking.remember_offers(ALICE, [out, back, stay])
+    trip = book(booking, flight_offer_id=out.id, hotel_offer_id=stay.id)
+    assert trip_title(trip.plan) == f"Tel Aviv to {city}"
+    assert booking.propose_trip_update(ALICE, trip.id, return_flight_offer_id=back.id).status == "proposed"
+
+
 # Update several items of a booked trip in one proposal
 
 # The trip from a real conversation: out on Sunday 6 Dec, back on Wednesday 9 Dec, the hotel 6-9 Dec (EARLY_HOTEL).

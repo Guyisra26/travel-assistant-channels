@@ -48,7 +48,7 @@ def test_city_with_several_airports_searches_every_airport():
             return super().search_flights(origin, destination, day)
 
     Catalog(Recording()).flights("London", "Paris", DAY)
-    assert set(searched) == {(o, d) for o in ("LHR", "LGW", "STN") for d in ("CDG", "ORY")}
+    assert set(searched) == {(o, d) for o in ("LHR", "LGW", "STN", "LCY", "LTN", "SEN") for d in ("CDG", "ORY", "BVA", "LBG")}
 
 
 def test_unknown_city_raises(catalog):

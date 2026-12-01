@@ -31,9 +31,7 @@ SECOND_SEARCH = (
 
 
 def _unknown(error: UnknownLocation) -> ModelRetry:
-    return ModelRetry(
-        f'Unknown location: "{error.text}". Supported cities: {", ".join(airports.CITIES)}. Ask the user which city or airport they mean.'
-    )
+    return ModelRetry(f'Unknown location: "{error.text}" is not a city or airport code we know. Ask the user which city or airport they mean.')
 
 
 def _refuse_second_search(ctx: RunContext[Deps]) -> None:
