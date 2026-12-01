@@ -208,4 +208,14 @@ describe('timeLeft', () => {
       'in under a minute', 'in 29 min', 'in 29 min', 'in 1 h 5 min', 'in 2 h',
     ]);
   });
+
+  it('says which item of a proposal is sample data when the flights are live', () => {
+    const sampleHotel = { ...hotel('h1', 'Royal House Helsinki', 78800), source: 'fallback' };
+    const html = render(proposal({ hotel: sampleHotel }));
+    expect(html.match(/Sample data/g)).toHaveLength(1);
+    expect(html.indexOf('Sample data')).toBeGreaterThan(html.indexOf('Royal House Helsinki')); // on the hotel's line, not in the header
+    const allSample = render(proposal({ outbound: { ...flight('f1', 'LY2371', 30000), source: 'fallback' }, hotel: sampleHotel }));
+    expect(allSample.match(/Sample data/g)).toHaveLength(1);
+    expect(allSample.indexOf('Sample data')).toBeLessThan(allSample.indexOf('Royal House Helsinki')); // all of it: once, in the header
+  });
 });

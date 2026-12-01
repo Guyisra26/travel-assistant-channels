@@ -472,7 +472,10 @@ function ProposalCard({ proposal: p, onDecide, disabled }: { proposal: TripPropo
   const words = WORDING[variant];
   // A change's item says which kind of offer its `previous` is.
   const was = (item: TripItem) => changes.find((c) => c.item === item)?.previous ?? null;
-  const sample = [p.outbound, p.return_flight, p.hotel, ...changes.map((c) => c.previous)].some((offer) => offer?.source === 'fallback');
+  // "Sample data" sits in the header when every item is sample data, else on the lines that are (live flights with a sample hotel).
+  const items = [p.outbound, p.return_flight, p.hotel].filter((offer) => offer != null);
+  const allSample = items.every((offer) => offer.source === 'fallback');
+  const sampleLine = (offer: FlightOffer | HotelOffer) => !allSample && offer.source === 'fallback';
   const closed = status === 'cancelled' || status === 'expired';
   const refund = p.difference_cents != null ? -p.difference_cents : p.total_cents;
 
@@ -494,7 +497,7 @@ function ProposalCard({ proposal: p, onDecide, disabled }: { proposal: TripPropo
             </div>
             <div className="flex flex-col items-end gap-1">
               <StatusChip chip={proposalChip(variant, status)} />
-              <SampleTag show={sample} />
+              <SampleTag show={allSample} />
             </div>
           </div>
           {kind === 'flight_change' && p.difference_cents != null ? (
@@ -511,9 +514,9 @@ function ProposalCard({ proposal: p, onDecide, disabled }: { proposal: TripPropo
         </header>
 
         <dl className={`divide-y divide-rule px-4 ${closed || (kind === 'trip_cancellation' && status === 'confirmed') ? 'text-muted' : ''}`}>
-          {p.outbound ? <FlightLine title="Outbound" flight={p.outbound} was={was('outbound') as FlightOffer | null} /> : null}
-          {p.return_flight ? <FlightLine title="Return" flight={p.return_flight} was={was('return') as FlightOffer | null} /> : null}
-          {p.hotel ? <HotelLine hotel={p.hotel} was={was('hotel') as HotelOffer | null} /> : null}
+          {p.outbound ? <FlightLine title="Outbound" flight={p.outbound} was={was('outbound') as FlightOffer | null} sample={sampleLine(p.outbound)} /> : null}
+          {p.return_flight ? <FlightLine title="Return" flight={p.return_flight} was={was('return') as FlightOffer | null} sample={sampleLine(p.return_flight)} /> : null}
+          {p.hotel ? <HotelLine hotel={p.hotel} was={was('hotel') as HotelOffer | null} sample={sampleLine(p.hotel)} /> : null}
         </dl>
 
         {review ? (
@@ -605,7 +608,7 @@ const Replaced = ({ children }: { children: ReactNode }) => (
 );
 
 /** One flight as a line in a list. `was` is the flight a change replaces. */
-function FlightLine({ title, flight: f, was }: { title: string; flight: FlightOffer; was?: FlightOffer | null }) {
+function FlightLine({ title, flight: f, was, sample }: { title: string; flight: FlightOffer; was?: FlightOffer | null; sample?: boolean }) {
   const length = f.duration_minutes ? `, ${formatDuration(f.duration_minutes)}` : '';
   return (
     <Line
@@ -613,6 +616,7 @@ function FlightLine({ title, flight: f, was }: { title: string; flight: FlightOf
       main={`${f.airline} ${f.flight_number}, ${shortDate(f.depart_at)}`}
       detail={`${f.origin} ${clockTime(f.depart_at)} to ${f.destination} ${clockTime(f.arrive_at)}${length}, ${stopsText(f.stops).toLowerCase()}`}
       price={formatMoney(f.price_cents, f.currency)}
+      sample={sample}
       extra={
         was ? (
           <Replaced>
@@ -625,13 +629,14 @@ function FlightLine({ title, flight: f, was }: { title: string; flight: FlightOf
 }
 
 /** One hotel stay as a line in a list. `was` is the stay a change replaces. */
-function HotelLine({ hotel: h, was }: { hotel: HotelOffer; was?: HotelOffer | null }) {
+function HotelLine({ hotel: h, was, sample }: { hotel: HotelOffer; was?: HotelOffer | null; sample?: boolean }) {
   return (
     <Line
       title="Hotel"
       main={h.name}
       detail={`${daysBetween(h.check_in, h.check_out)} nights, ${shortDate(h.check_in)} to ${shortDate(h.check_out)}`}
       price={formatMoney(h.total_cents, h.currency)}
+      sample={sample}
       extra={
         was ? (
           <Replaced>
@@ -643,13 +648,14 @@ function HotelLine({ hotel: h, was }: { hotel: HotelOffer; was?: HotelOffer | nu
   );
 }
 
-function Line({ title, main, detail, price, extra }: { title: string; main: string; detail: string; price: string; extra?: ReactNode }) {
+function Line({ title, main, detail, price, extra, sample }: { title: string; main: string; detail: string; price: string; extra?: ReactNode; sample?: boolean }) {
   return (
     <div className="grid grid-cols-[4.5rem_1fr_auto] gap-x-3 py-3">
       <dt className="text-xs text-muted">{title}</dt>
       <dd className="min-w-0">
         <p className="font-medium">{main}</p>
         <p className="text-xs text-muted">{detail}</p>
+        <SampleTag show={!!sample} />
         {extra}
       </dd>
       <dd className={ROW_PRICE}>{price}</dd>
