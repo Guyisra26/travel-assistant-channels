@@ -15,6 +15,10 @@ from app.channels.slack import mount_slack
 from app.channels.web import create_app
 from app.config import load_settings
 
+# The app's own INFO lines (each tool call, each refusal) go to the server log, next to uvicorn's request lines.
+logging.getLogger("app").setLevel(logging.INFO)
+logging.getLogger("app").addHandler(logging.StreamHandler())
+
 load_dotenv()
 settings = load_settings()
 wired = build(settings)

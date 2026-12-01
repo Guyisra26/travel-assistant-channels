@@ -133,8 +133,12 @@ class Runner:
                     async for event in events:
                         if isinstance(event, FunctionToolCallEvent):
                             part = event.part
+                            log.info("tool_call conversation=%s tool=%s args=%s", key, part.tool_name, part.args_as_dict())
                             on_event(ToolCalled(id=part.tool_call_id, name=part.tool_name, args=part.args_as_dict()))
-                        elif isinstance(event, FunctionToolResultEvent) and event.part.outcome == "success":
+                        elif isinstance(event, FunctionToolResultEvent) and event.part.outcome != "success":
+                            # Why the tool said no: the one line that explains a turn that went a strange way.
+                            log.info("tool_refused conversation=%s tool=%s said=%s", key, event.part.tool_name, event.part.content)
+                        elif isinstance(event, FunctionToolResultEvent):
                             # Only a result the tool returned: a rejected ("retried") or failed call has no card.
                             card = card_for(event.part.tool_name, event.part.content)
                             if card is not None:

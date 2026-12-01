@@ -449,3 +449,11 @@ async def test_a_flight_change_and_a_cancellation_each_yield_a_proposal_card_and
     assert (cancellation["proposal_kind"], cancellation["trip_id"]) == ("trip_cancellation", trip["id"])
     assert [e.card for e in seen if isinstance(e, CardReady)] == reply.cards
     assert booking.trips("web:u1") == [trip]  # nothing changed until the user confirms
+
+
+async def test_each_tool_call_and_each_refusal_is_logged(tmp_path, caplog):
+    caplog.set_level("INFO", logger="app.assistant.runner")
+    runner = make_runner(tmp_path, scripted(ToolCallPart("search_hotels", ATLANTIS), "Which city?").model)
+    await runner.run_turn("web:u1", "hotels in Atlantis")
+    assert "tool_call conversation=web:u1 tool=search_hotels" in caplog.text
+    assert "tool_refused conversation=web:u1 tool=search_hotels said=" in caplog.text and "Unknown location" in caplog.text
