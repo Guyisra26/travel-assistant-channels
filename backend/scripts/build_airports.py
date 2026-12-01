@@ -2,6 +2,7 @@
 
     curl -LO https://raw.githubusercontent.com/opentraveldata/opentraveldata/master/opentraveldata/optd_por_public.csv
     python scripts/build_airports.py optd_por_public.csv
+    uv run pytest -q tests/test_airports.py    # the result still finds the cities the app relies on
 
 Keeps active airports that have a page rank (seaplane bases left out) and the cities they serve.
 The source is ~13 MB and changes often, so only the slim result is committed.
