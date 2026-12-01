@@ -4,7 +4,8 @@ One search is one API call, with every airport of both cities in it, and the fre
 - a result is kept for 30 minutes and shared by every user: the same route on the same day costs one call;
 - any failure (network, timeout, an HTTP error, searches used up, no flights) answers that search from the
   fallback inventory instead, marked "fallback", so the card says "Sample data".
-Each real call and each fallback is logged, the fallback with its reason. The API key is never logged.
+Each real call and each fallback is logged, the fallback with its reason; a bug of ours falls back too, but is logged
+as an error with its traceback (serpapi_bug), so it never passes for a network failure. The API key is never logged.
 
 Hotels always come from the fallback.
 """
@@ -12,6 +13,7 @@ Hotels always come from the fallback.
 import json
 import logging
 import time
+import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -50,7 +52,9 @@ def _offer(itinerary: dict, day: date) -> FlightOffer:
         depart_at=datetime.fromisoformat(first["departure_airport"]["time"]),
         arrive_at=datetime.fromisoformat(last["arrival_airport"]["time"]),
         duration_minutes=itinerary["total_duration"],
-        airline=first["airline"], flight_number=first["flight_number"], stops=len(segments) - 1, cabin="economy",
+        # Every airline that flies it, once each, in order ("Condor + Finnair"); the number is the first flight's, the one the user boards.
+        airline=" + ".join(dict.fromkeys(s["airline"] for s in segments)), flight_number=first["flight_number"],
+        stops=len(segments) - 1, cabin="economy",
         price_cents=round(itinerary["price"] * 100), currency="EUR", source="live",
     )
 
@@ -96,11 +100,18 @@ class SerpApiProvider:
         try:
             log.info("serpapi_call %s", where)
             offers = _offers(self._fetch(f"{URL}?{urllib.parse.urlencode(params)}"), origins, destinations, day)
-        except Exception as error:  # whatever went wrong, the search still answers, and a failure is not kept
-            log.warning("serpapi_fallback %s reason=%s: %s", where, type(error).__name__, error)
+        except (OSError, RuntimeError, ValueError) as error:  # the network, SerpApi's own refusal, an answer with no flights
+            log.warning("serpapi_fallback %s reason=%s: %s", where, type(error).__name__, self._safe(str(error)))
+            return self._fallback.search_flights(origins, destinations, day)
+        except Exception:  # a bug of ours: the search still answers, but it must not look like "no network" in the log
+            log.error("serpapi_bug %s\n%s", where, self._safe(traceback.format_exc()))
             return self._fallback.search_flights(origins, destinations, day)
         self._kept[key] = (self._clock(), offers)
         return offers
+
+    def _safe(self, text: str) -> str:
+        """`text` for the log: an error may quote the URL it failed on, and the URL holds the key."""
+        return text.replace(self._api_key, "REDACTED")
 
     def search_hotels(self, city: str, check_in: date, check_out: date) -> list[HotelOffer]:
         return self._fallback.search_hotels(city, check_in, check_out)

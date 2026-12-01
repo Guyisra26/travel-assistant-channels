@@ -219,3 +219,24 @@ def test_a_real_answer_saved_from_serpapi_maps_whole():
     assert (first.id, first.origin, first.destination, first.price_cents, first.source) == ("FL-20261210-W95306", "TLV", "LTN", 7_800, "live")
     # 21:30 in Tel Aviv to 00:55 in London is 3h25 on the clocks and 5h25 in the air.
     assert (first.depart_at, first.arrive_at, first.duration_minutes) == (datetime(2026, 12, 10, 21, 30), datetime(2026, 12, 11, 0, 55), 325)
+
+
+def test_a_bug_in_our_own_code_still_answers_with_sample_flights_but_is_logged_as_an_error_with_its_traceback(caplog):
+    caplog.set_level("INFO", logger=LOGGER)
+    offers = provider(Fetch(AttributeError("'NoneType' object has no attribute 'get'"))).search_flights(["TLV"], ["BER"], DAY)
+    assert {o.source for o in offers} == {"fallback"}
+    [record] = [r for r in caplog.records if "serpapi_bug" in r.getMessage()]
+    # Not the quiet warning of an expected failure: an error, with where it was raised.
+    assert record.levelname == "ERROR" and "Traceback" in record.getMessage() and "origins=TLV destinations=BER" in record.getMessage()
+    assert KEY not in caplog.text
+    assert not [r for r in caplog.records if "serpapi_fallback" in r.getMessage()]
+
+
+def test_an_itinerary_names_every_airline_that_flies_it_once_each_in_order():
+    answer = json.loads((Path(__file__).parent / "fixtures" / "serpapi_google_flights_tlv_lon_live.json").read_text())
+    [connecting] = [i for i in answer["other_flights"] if [s["flight_number"] for s in i["flights"]] == ["GQ 721", "GQ 700"]]
+    same = SerpApiProvider(KEY, FallbackProvider(), fetch=lambda url: {"best_flights": [connecting]}).search_flights(["TLV"], ["LGW"], DAY)
+    assert [(o.airline, o.flight_number) for o in same] == [("SKY express", "GQ 721")]  # one airline for both flights: named once
+    connecting["flights"][1]["airline"] = "Aegean"
+    mixed = SerpApiProvider(KEY, FallbackProvider(), fetch=lambda url: {"best_flights": [connecting]}).search_flights(["TLV"], ["LGW"], DAY)
+    assert [(o.airline, o.flight_number) for o in mixed] == [("SKY express + Aegean", "GQ 721")]  # the number stays the first flight's
