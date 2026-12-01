@@ -7,8 +7,8 @@ Every booking is simulated. Nothing is purchased, and every confirmation says so
 | | |
 |---|---|
 | Live web chat | https://travel-assistant-0kgd.onrender.com |
-| Slack | workspace `guy-travel-demo`, app "Travel Assistant" (see [Access](#access-for-reviewers)) |
-| Demo video | TODO: link |
+| Slack | a real Slack app, "Travel Assistant", in a demo workspace; shown in the video |
+| Demo video | [docs/demo/demo.mp4](docs/demo/demo.mp4) (3:20, no sound; captions on screen) |
 
 ## The one rule everything follows
 
@@ -80,10 +80,24 @@ For web development with hot reload: `cd web && npm run dev` (it proxies `/api` 
 
 `.env.example` lists every variable with a comment.
 
+## Demo video
+
+[docs/demo/demo.mp4](docs/demo/demo.mp4) is a recording of the deployed product, not a mock-up: the live web chat, then the real Slack bot.
+
+| Time | What it shows |
+|---|---|
+| 0:00 | Web: planning a trip with real flights, one step per message, proposal and Confirm |
+| 1:05 | Web: a follow-up that needs context ("move my return flight one day later") |
+| 1:45 | Failure: a tool cannot do what was asked (an unknown city) |
+| 1:55 | Failure: the connection drops; the message is kept, marked as failed, and "Try again" recovers |
+| 2:19 | Slack: a direct message, Block Kit cards with Choose buttons, a proposal and Confirm |
+
+How it was made: two scripts drive a real Chrome and record it, `docs/demo/record-web.mjs` and `docs/demo/record-slack.mjs` (Playwright; `npm i playwright-core`, FFmpeg to join the parts). Every reply is the deployed server's. Three things on screen are not the product: the caption pill at the top, the red dot that stands for the mouse pointer, and, in the Slack part, older messages of the same direct message are hidden so the recording starts on an empty page (Slack cannot delete a bot's messages).
+
 ## Access for reviewers
 
 - **Web**: open the live link. No sign-in. Each browser is its own user.
-- **Slack**: TODO (Guy): how reviewers reach the bot (invite to `guy-travel-demo`, then open a DM with "Travel Assistant").
+- **Slack**: the bot lives in a private demo workspace, so the link to try is the web chat; the video shows the same assistant answering in a Slack direct message. To run your own, create an app from `slack/manifest.yaml` (see Setup).
 - Things to try: "Flights from Tel Aviv to Berlin on December 7", then "the cheapest one", then the return and a hotel, then Confirm. Then "my trips", "move my outbound flight to December 8", "change the hotel", "cancel that trip". Book a one-way flight and then "add a return flight to my Berlin trip".
 - Any city with a commercial airport works, by name (English or Hebrew), city code or airport code: "Budapest", "NYC", "EWR". A name several cities share means the best-known one ("London" is London, England); an airport code reaches the others.
 
