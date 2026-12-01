@@ -10,6 +10,7 @@ def connect(path: str | Path) -> sqlite3.Connection:
     """Open (and create if needed) the database file at `path`."""
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     # check_same_thread=False: the web server may use the connection from worker threads.
+    # The default transaction mode, on purpose: storage/bookings.py opens its own BEGIN IMMEDIATE, which autocommit=True would change.
     conn = sqlite3.connect(path, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode = WAL")  # readers do not block the writer

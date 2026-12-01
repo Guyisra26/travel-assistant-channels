@@ -1190,3 +1190,18 @@ def test_the_card_and_the_state_of_an_update_of_several_items(booking):
     state = booking.state_for(ALICE)
     assert f"- Proposal {proposal_id}: an update of trip {trip.id} that changes the outbound flight and changes the hotel, new total €450," in state
     assert f"- Proposal {additions}: an update of trip {out_only.id} that adds the return flight and adds the hotel, new total €470," in state
+
+
+def test_every_time_the_booking_code_saves_has_one_fixed_format(booking, store):
+    # The database compares times as text (expires_at > now), which is only right when every one is written the same way.
+    fixed = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}\+00:00")
+    assert not fixed.fullmatch("2026-12-01T10:00:00+00:00")  # no microseconds: would sort before "…00.5" wrongly
+    trip = book_sunday_trip(booking)
+    booking.confirm(ALICE, booking.propose_trip_update(ALICE, trip.id, hotel_offer_id=OTHER_HOTEL.id).proposal.id)
+    booking.cancel(ALICE, booking.propose_trip_cancellation(ALICE, trip.id).proposal.id)
+    columns = {
+        "offers_seen": ["created_at"], "proposals": ["created_at", "expires_at", "decided_at"],
+        "trips": ["created_at"], "expenses": ["created_at"],
+    }
+    saved = [row[0] for table, names in columns.items() for name in names for row in store._conn.execute(f"SELECT {name} FROM {table}")]
+    assert len(saved) > 10 and all(fixed.fullmatch(moment) for moment in saved), saved
