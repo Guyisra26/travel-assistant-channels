@@ -148,7 +148,7 @@ def create_app(runner: Runner, conversations: Conversations, booking: Booking, s
 
     @app.post("/api/conversation/new", status_code=204)
     async def new_conversation(request: Request) -> Response:
-        """The model forgets this conversation so far. The history shown stays."""
+        """Start afresh: the model forgets this conversation so far, and the history shows only what comes next."""
         runner.start_new_conversation(_key(request))
         return Response(status_code=204)
 

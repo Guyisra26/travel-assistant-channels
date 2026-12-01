@@ -3,8 +3,7 @@ import type { AguiEvent, Card, ServerMessage, TripProposal } from './types';
 
 export type Message =
   | { id: string; role: 'user'; text: string }
-  | { id: string; role: 'assistant'; text: string; status: 'ok' | 'error'; cards: Card[] }
-  | { id: string; role: 'divider' }; // where "New conversation" was pressed
+  | { id: string; role: 'assistant'; text: string; status: 'ok' | 'error'; cards: Card[] };
 
 /** The turn in flight: which tool runs now, and what the reply has gathered so far. */
 export type Run = { tool: string | null; startedAt: number; cards: Card[]; text: string };
@@ -69,7 +68,8 @@ export function chatReducer(state: ChatState, action: Action): ChatState {
       // Keep the user's message; the reply (and any cards) will come from the history.
       return { ...state, run: null, awaitingReply: true };
     case 'new_conversation':
-      return { ...state, messages: [...state.messages, { id: nextId(), role: 'divider' }] };
+      // The server shows nothing from before either, so a reload draws the same empty screen.
+      return { ...initialState, historyStatus: 'ready' };
     case 'proposal_decided': {
       // The server's card replaces every copy of this proposal; its message (first decision only) goes last.
       const replace = (c: Card) => (c.kind === 'trip_proposal' && c.proposal_id === action.card.proposal_id ? action.card : c);

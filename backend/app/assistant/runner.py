@@ -151,5 +151,5 @@ class Runner:
             return Reply(reply, ok=True, cards=cards)
 
     def start_new_conversation(self, key: str) -> None:
-        """The model forgets what was said so far. The history shown to the user is kept."""
+        """Start afresh: the model forgets what was said so far, and the user is shown only what comes next."""
         self._conversations.start_new_context(key)

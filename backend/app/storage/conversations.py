@@ -5,7 +5,10 @@ Two tables, because what the model is shown and what the user is shown differ:
   library's message format. `context` reads it, starting after the last
   "new conversation", and at most the last CONTEXT_TURNS turns.
 - messages: what the user is shown. One row per message on screen, including a
-  failed turn's message and its apology. `history` reads it, all of it, in pages.
+  failed turn's message and its apology. `history` reads it in pages, starting
+  after the last "new conversation".
+
+A "new conversation" moves both starts forward and deletes nothing.
 
 Every query filters by conversation_key. That filter is what keeps one user's
 conversation invisible to another.
@@ -53,7 +56,7 @@ class Conversations:
             self._insert_message(key, "assistant", reply, "ok", card_json)
 
     def history(self, key: str, limit: int = 30, before: int | None = None) -> list[DisplayMessage]:
-        """The newest `limit` messages shown in this conversation, oldest first.
+        """The newest `limit` messages shown in this conversation since the last "new conversation", oldest first.
 
         `before` is a message id: pass the oldest id of one page to get the page before it.
         """
@@ -61,14 +64,18 @@ class Conversations:
             """
             SELECT id, role, text, status, created_at, card_json FROM messages
             WHERE conversation_key = ? AND (? IS NULL OR id < ?)
+              AND id > COALESCE((SELECT after_message_id FROM history_starts WHERE conversation_key = ?), 0)
             ORDER BY id DESC LIMIT ?
             """,
-            (key, before, before, limit),
+            (key, before, before, key, limit),
         ).fetchall()
         return [_display(r) for r in reversed(rows)]
 
     def message_with_proposal(self, key: str, proposal_id: str) -> DisplayMessage | None:
-        """The message in this conversation whose cards include this trip proposal, or None."""
+        """The message in this conversation whose cards include this trip proposal, or None.
+
+        Found even from before a "new conversation", so an old proposal's buttons still work.
+        """
         row = self._conn.execute(
             """
             SELECT id, role, text, status, created_at, card_json FROM messages
@@ -88,13 +95,21 @@ class Conversations:
         return self._load(key, after_turn_id=row["after_turn_id"] if row else 0)
 
     def start_new_context(self, key: str) -> None:
-        """Make the model forget what was said so far. The history shown to the user is kept."""
-        with self._conn:
+        """Start afresh: the model forgets what was said so far, and the user is shown only what comes next."""
+        with self._conn:  # one transaction
             self._conn.execute(
                 """
                 INSERT INTO context_starts (conversation_key, after_turn_id)
                 VALUES (?, (SELECT COALESCE(MAX(id), 0) FROM turns WHERE conversation_key = ?))
                 ON CONFLICT (conversation_key) DO UPDATE SET after_turn_id = excluded.after_turn_id
+                """,
+                (key, key),
+            )
+            self._conn.execute(
+                """
+                INSERT INTO history_starts (conversation_key, after_message_id)
+                VALUES (?, (SELECT COALESCE(MAX(id), 0) FROM messages WHERE conversation_key = ?))
+                ON CONFLICT (conversation_key) DO UPDATE SET after_message_id = excluded.after_message_id
                 """,
                 (key, key),
             )

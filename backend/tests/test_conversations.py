@@ -47,21 +47,20 @@ def test_context_survives_a_restart(tmp_path):
     assert texts(reopened.context("slack:U1")) == ["hi", "hello"]
 
 
-def test_new_conversation_clears_the_context_but_history_keeps_everything(tmp_path):
-    store = Conversations(connect(tmp_path / "t.db"))
+def test_new_conversation_clears_the_context_and_the_history_shown_but_keeps_the_rows(tmp_path):
+    conn = connect(tmp_path / "t.db")
+    store = Conversations(conn)
     store.add_message("slack:U1", "user", "old topic")
     store.save_turn("slack:U1", turn("old topic", "ok"), "ok", [])
     store.start_new_context("slack:U1")
     assert store.context("slack:U1") == []
+    assert store.history("slack:U1") == []
     store.add_message("slack:U1", "user", "new topic")
     store.save_turn("slack:U1", turn("new topic", "sure"), "sure", [])
     assert texts(store.context("slack:U1")) == ["new topic", "sure"]
-    assert shown(store.history("slack:U1")) == [
-        ("user", "old topic", "ok"),
-        ("assistant", "ok", "ok"),
-        ("user", "new topic", "ok"),
-        ("assistant", "sure", "ok"),
-    ]
+    assert shown(store.history("slack:U1")) == [("user", "new topic", "ok"), ("assistant", "sure", "ok")]
+    assert shown(Conversations(connect(tmp_path / "t.db")).history("slack:U1"))[0] == ("user", "new topic", "ok")  # after a restart too
+    assert conn.execute("SELECT COUNT(*) FROM messages WHERE conversation_key = 'slack:U1'").fetchone()[0] == 4
 
 
 def test_starting_a_new_context_does_not_touch_other_conversations(tmp_path):
@@ -70,6 +69,15 @@ def test_starting_a_new_context_does_not_touch_other_conversations(tmp_path):
     store.save_turn("slack:U2", turn("b", "ok"), "ok", [])
     store.start_new_context("slack:U1")
     assert texts(store.context("slack:U2")) == ["b", "ok"]
+    assert shown(store.history("slack:U2")) == [("assistant", "ok", "ok")]
+
+
+def test_a_database_made_before_the_history_start_existed_gets_it_on_connect(tmp_path):
+    connect(tmp_path / "t.db").execute("DROP TABLE history_starts")  # a file made by the schema before this table
+    store = Conversations(connect(tmp_path / "t.db"))
+    store.add_message("slack:U1", "user", "old topic")
+    store.start_new_context("slack:U1")
+    assert store.history("slack:U1") == []
 
 
 def test_history_comes_back_oldest_first_with_role_text_and_status(tmp_path):
@@ -156,6 +164,14 @@ def test_the_message_with_a_proposal_is_found_in_its_own_conversation_only(tmp_p
     assert (found.text, found.cards[1]) == ("Proposed.", proposal)
     assert store.message_with_proposal("web:b", "p_1") is None
     assert store.message_with_proposal("web:a", "pX1") is None  # an exact match, not a pattern
+
+
+def test_a_proposal_shown_before_a_new_conversation_is_still_found(tmp_path):
+    store = Conversations(connect(tmp_path / "m.db"))
+    proposal = {"kind": "trip_proposal", "proposal_id": "p_1", "status": "pending"}
+    store.save_turn("web:a", [], "Proposed.", [proposal])
+    store.start_new_context("web:a")
+    assert store.message_with_proposal("web:a", "p_1").text == "Proposed."
 
 
 def test_the_model_is_shown_only_the_last_20_turns_and_the_user_still_sees_all(tmp_path):

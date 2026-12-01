@@ -47,6 +47,12 @@ describe('chatReducer', () => {
     expect(state.oldestId).toBe(10);
     expect(state.hasMore).toBe(false);
   });
+
+  it('empties the screen on a new conversation, with nothing earlier to load or wait for', () => {
+    const msg = (id: number): ServerMessage => ({ id, role: 'user', text: `m${id}`, status: 'ok', created_at: '', cards: [] });
+    const loaded = chatReducer(initialState, { type: 'history_loaded', messages: [msg(40), msg(41)], hasMore: true, earlier: false });
+    expect(chatReducer(loaded, { type: 'new_conversation' })).toEqual({ ...initialState, historyStatus: 'ready' });
+  });
 });
 
 describe('createSseParser', () => {
@@ -144,10 +150,6 @@ describe('pickState', () => {
     const messages = [reply('1'), user('2', 'Cheaper please'), reply('3')];
     expect(pickState(messages, 0).live).toBe(false);
     expect(pickState(messages, 2)).toEqual({ answer: null, live: true });
-  });
-
-  it('closes the picks once a new conversation starts after them', () => {
-    expect(pickState([reply('1'), { id: '2', role: 'divider' }], 0).live).toBe(false);
   });
 });
 

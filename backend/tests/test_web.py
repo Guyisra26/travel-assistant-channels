@@ -326,14 +326,15 @@ def test_history_comes_in_pages_newest_first(tmp_path):
     assert (last, more) == (["m0"], False)
 
 
-def test_new_conversation_keeps_the_history_but_the_model_forgets(tmp_path):
+def test_new_conversation_starts_the_history_shown_afresh_and_the_model_forgets(tmp_path):
     script = scripted("about the old topic", "about the new topic")
     client = TestClient(make_app(tmp_path, script.model))
     client.post("/api/chat", json=chat_body("old topic"))
     assert client.post("/api/conversation/new").status_code == 204
-    assert texts(client) == [("user", "old topic", "ok"), ("assistant", "about the old topic", "ok")]
+    assert client.get("/api/history").json() == EMPTY_HISTORY  # what a reload shows
     client.post("/api/chat", json=chat_body("new topic"))
     assert script.user_texts_seen[-1] == ["new topic"]
+    assert texts(client) == [("user", "new topic", "ok"), ("assistant", "about the new topic", "ok")]
 
 
 @pytest.mark.parametrize("query", ["limit=0", "limit=101", "before=0"])

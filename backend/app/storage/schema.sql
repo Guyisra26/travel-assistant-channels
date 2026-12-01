@@ -30,6 +30,13 @@ CREATE TABLE IF NOT EXISTS messages (
 
 CREATE INDEX IF NOT EXISTS messages_by_conversation ON messages (conversation_key, id);
 
+-- Where the messages shown to the user start for each conversation: after this
+-- message id. "New conversation" moves it with context_starts; no message is deleted.
+CREATE TABLE IF NOT EXISTS history_starts (
+    conversation_key TEXT    PRIMARY KEY,
+    after_message_id INTEGER NOT NULL
+);
+
 -- Every offer a search showed a user, so a later proposal can snapshot it by id.
 -- An id is only usable by the user it was shown to.
 CREATE TABLE IF NOT EXISTS offers_seen (

@@ -196,15 +196,6 @@ function EmptyState({ onPick }: { onPick: (text: string) => void }) {
 type MessageProps = { message: Message; answer?: string | null; live?: boolean; busy: boolean; onChoose: (text: string) => void; onDecide: Decide; onRetry: (() => void) | null };
 
 export function MessageView({ message: m, answer = null, live = false, busy, onChoose, onDecide, onRetry }: MessageProps) {
-  if (m.role === 'divider') {
-    return (
-      <li className="flex items-center gap-3 text-xs text-muted">
-        <span className="h-px flex-1 bg-rule" />
-        New conversation. The assistant starts fresh from here.
-        <span className="h-px flex-1 bg-rule" />
-      </li>
-    );
-  }
   if (m.role === 'user') {
     return (
       <li className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-xl bg-route-tint px-3 py-2">
