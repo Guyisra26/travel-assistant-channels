@@ -18,7 +18,7 @@ from dotenv import load_dotenv
 from app.assistant import decisions
 from app.assistant.runner import CardReady, ToolCalled
 from app.bootstrap import build
-from app.channels.slack_blocks import changed, money
+from app.channels.slack_blocks import changes, money
 from app.config import load_settings
 from app.domain.policy import euros
 from app.services.booking import Booking
@@ -37,11 +37,13 @@ def print_event(event: ToolCalled | CardReady) -> None:
     if card["kind"] == "trip_proposal":
         kind, policy = card.get("proposal_kind", "trip"), card["policy"]["level"]
         if kind == "flight_change":
-            item, previous = changed(card)
-            difference, verb = card["difference_cents"], "change" if previous else "add"
+            changed, difference = changes(card), card["difference_cents"]
+            what = " and ".join(f"{'change' if was else 'add'} the {item}{'' if item == 'hotel' else ' flight'}" for item, was in changed)
+            [(item, previous), *more] = changed
+            verb = "update" if more else "change" if previous else "add"
             print(
-                f"      [proposal] {verb} the {item}{'' if item == 'hotel' else ' flight'}, new total {euros(card['total_cents'])} "
-                f"({'fare' if previous and item != 'hotel' else 'price'} difference {'+' if difference > 0 else ''}{euros(difference)}), "
+                f"      [proposal] {what}, new total {euros(card['total_cents'])} "
+                f"({'fare' if previous and item != 'hotel' and not more else 'price'} difference {'+' if difference > 0 else ''}{euros(difference)}), "
                 f"policy {policy}: type confirm to {verb}"
             )
         elif kind == "trip_cancellation":

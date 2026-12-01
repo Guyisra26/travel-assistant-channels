@@ -56,8 +56,10 @@ CREATE TABLE IF NOT EXISTS offers_seen (
 -- "Expired" is not a status: it is a pending row past expires_at.
 -- trip_id: for a change or a cancellation, the trip it acts on (set when proposed);
 -- for a new trip, the trip it booked (set at confirm).
--- change_json: for an update only, {"item": "outbound"|"return"|"hotel", "previous": <the replaced offer, or null when added>};
--- rows saved before hotels and additions have {"leg": "outbound"|"return", "previous": <the replaced flight offer>}.
+-- change_json: for an update only, a list with one entry per item it sets:
+-- [{"item": "outbound"|"return"|"hotel", "previous": <the replaced offer, or null when added>}, ...].
+-- Rows saved before an update could set several items hold one such object, not a list; rows saved
+-- before hotels and additions hold {"leg": "outbound"|"return", "previous": <the replaced flight offer>}.
 CREATE TABLE IF NOT EXISTS proposals (
     id              TEXT    PRIMARY KEY,
     user_id         TEXT    NOT NULL,

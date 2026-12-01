@@ -283,7 +283,7 @@ def change_and_cancellation_cards() -> tuple[dict, dict, Booking]:
     booking, flights, _ = booking_with_offers()
     old, new = flights[0], flights[1]
     trip = booking.confirm(KEY, booking.propose_trip(KEY, flight_offer_id=old.id).proposal.id).trip
-    change = booking.propose_trip_update(KEY, trip.id, "outbound", new.id).proposal.id
+    change = booking.propose_trip_update(KEY, trip.id, outbound_offer_id=new.id).proposal.id
     cancellation = booking.propose_trip_cancellation(KEY, trip.id).proposal.id
     return booking.card(KEY, change), booking.card(KEY, cancellation), booking
 
@@ -295,7 +295,7 @@ def test_a_flight_change_shows_the_new_flight_what_it_replaces_and_the_fare_diff
     [actions] = actions_blocks(blocks)
     assert [e["text"]["text"] for e in actions["elements"]] == ["Confirm change", "Cancel"]
     shown = rendered(blocks)
-    new, old = card["outbound"], card["previous"]
+    new, old = card["outbound"], card["changes"][0]["previous"]
     assert f"Change trip {card['confirmation_code']}" in shown
     assert f"{new['airline']} {new['flight_number']}" in shown and f"was: {old['airline']} {old['flight_number']}" in shown
     assert f"Fare difference *{money(card['difference_cents'], 'EUR')}*" in shown and card["difference_cents"] < 0
@@ -303,11 +303,35 @@ def test_a_flight_change_shows_the_new_flight_what_it_replaces_and_the_fare_diff
     assert SIMULATED_BY_KIND["flight_change"] in shown
 
 
-def test_a_flight_change_card_saved_before_trip_updates_renders_the_same():
+@pytest.mark.parametrize(
+    "keys", [("changed_item", "previous"), ("changed_leg", "previous_flight")], ids=["before several items", "before trip updates"]
+)
+def test_a_flight_change_card_saved_in_an_older_shape_renders_the_same(keys):
     card, _, _ = change_and_cancellation_cards()
-    older = {k: v for k, v in card.items() if k not in ("changed_item", "previous")}
-    older |= {"changed_leg": card["changed_item"], "previous_flight": card["previous"]}
+    [change] = card["changes"]
+    older = {k: v for k, v in card.items() if k != "changes"} | dict(zip(keys, (change["item"], change["previous"])))
     assert blocks_for_reply("x", [older]) == blocks_for_reply("x", [card])
+
+
+def test_an_update_of_several_items_shows_each_new_item_what_it_replaces_and_one_difference():
+    booking, flights, hotels = booking_with_offers()
+    (old_out, new_out), (old_hotel, new_hotel) = (
+        [o for o in offers if check(o).level == "ok"][:2] for offers, check in ((flights, check_flight), (hotels, check_hotel))
+    )
+    trip = booking.confirm(KEY, booking.propose_trip(KEY, flight_offer_id=old_out.id, hotel_offer_id=old_hotel.id).proposal.id).trip
+    card = booking.card(KEY, booking.propose_trip_update(KEY, trip.id, outbound_offer_id=new_out.id, hotel_offer_id=new_hotel.id).proposal.id)
+    blocks = blocks_for_reply("x", [card])
+    assert blocks[1]["text"]["text"].startswith("Trip update · Tel Aviv to Berlin · ")
+    [actions] = actions_blocks(blocks)
+    assert [e["text"]["text"] for e in actions["elements"]] == ["Confirm change", "Cancel"]
+    shown = rendered(blocks)
+    assert f"Update trip {trip.confirmation_code}" in shown and f"trip {trip.id}" not in shown
+    assert f"*New flight* · {new_out.airline} {new_out.flight_number}" in shown and f"was: {old_out.airline} {old_out.flight_number}" in shown
+    assert f"*New hotel* · {new_hotel.name}" in shown and f"was: {old_hotel.name}" in shown
+    difference = new_out.price_cents - old_out.price_cents + new_hotel.total_cents - old_hotel.total_cents
+    assert shown.count("difference") == 1 and f"Price difference *{money(difference, 'EUR')}*" in shown
+    booking.confirm(KEY, card["proposal_id"])
+    assert f"Trip updated. Confirmation {trip.confirmation_code}." in rendered(blocks_for_reply("x", [booking.card(KEY, card["proposal_id"])]))
 
 
 def test_an_added_return_flight_shows_no_previous_flight_and_what_it_adds():
@@ -316,7 +340,7 @@ def test_an_added_return_flight_shows_no_previous_flight_and_what_it_adds():
     booking.remember_offers(KEY, backs)
     out, back = (next(f for f in offers if check_flight(f).level == "ok") for offers in (flights, backs))
     trip = booking.confirm(KEY, booking.propose_trip(KEY, flight_offer_id=out.id).proposal.id).trip
-    card = booking.card(KEY, booking.propose_trip_update(KEY, trip.id, "return", back.id).proposal.id)
+    card = booking.card(KEY, booking.propose_trip_update(KEY, trip.id, return_flight_offer_id=back.id).proposal.id)
     blocks = blocks_for_reply("x", [card])
     assert blocks[1]["text"]["text"].startswith("Add return flight · Tel Aviv to Berlin · ")
     [actions] = actions_blocks(blocks)
@@ -334,7 +358,7 @@ def test_a_hotel_change_shows_the_new_hotel_and_the_one_it_replaces():
     booking, _, hotels = booking_with_offers()
     old, new = [h for h in hotels if check_hotel(h).level == "ok"][:2]
     trip = booking.confirm(KEY, booking.propose_trip(KEY, hotel_offer_id=old.id).proposal.id).trip
-    card = booking.card(KEY, booking.propose_trip_update(KEY, trip.id, "hotel", new.id).proposal.id)
+    card = booking.card(KEY, booking.propose_trip_update(KEY, trip.id, hotel_offer_id=new.id).proposal.id)
     blocks = blocks_for_reply("x", [card])
     assert blocks[1]["text"]["text"].startswith("Hotel change · Berlin · ")
     shown = rendered(blocks)

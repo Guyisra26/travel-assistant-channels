@@ -437,7 +437,7 @@ async def test_a_flight_change_and_a_cancellation_each_yield_a_proposal_card_and
     new_flight = Catalog(FallbackProvider()).flights("Tel Aviv", "Berlin", date(2026, 12, 8))[0].offer
     script = scripted(
         ToolCallPart("search_flights", next_day),
-        ToolCallPart("propose_trip_update", {"trip_id": trip["id"], "item": "outbound", "new_offer_id": new_flight.id}),
+        ToolCallPart("propose_trip_update", {"trip_id": trip["id"], "outbound_offer_id": new_flight.id}),
         ToolCallPart("propose_trip_cancellation", {"trip_id": trip["id"]}),
         "Confirm the one you want.",
     )

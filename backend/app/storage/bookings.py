@@ -93,8 +93,8 @@ class Bookings:
             self._conn.execute("UPDATE proposals SET trip_id = ? WHERE id = ? AND user_id = ?", (trip_id, proposal_id, user_id))
             return trip_id
 
-    def apply(self, user_id: str, proposal_id: str, now: str, trip_id: int, trip: dict, expense: dict | None) -> bool:
-        """Confirm a change or a cancellation of a trip: update the trip and record its expense, in one transaction.
+    def apply(self, user_id: str, proposal_id: str, now: str, trip_id: int, trip: dict, expenses: list[dict]) -> bool:
+        """Confirm a change or a cancellation of a trip: update the trip and record its expenses, in one transaction.
 
         Like confirm, only a pending, unexpired proposal of this user's is
         applied; otherwise nothing is written and it returns False. Every other
@@ -116,11 +116,10 @@ class Bookings:
                 "UPDATE trips SET status = ?, plan_json = ?, total_cents = ? WHERE id = ? AND user_id = ?",
                 (trip["status"], trip["plan_json"], trip["total_cents"], trip_id, user_id),
             )
-            if expense:
-                self._conn.execute(
-                    "INSERT INTO expenses (user_id, trip_id, description, amount_cents, currency, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                    (user_id, trip_id, expense["description"], expense["amount_cents"], expense["currency"], now),
-                )
+            self._conn.executemany(
+                "INSERT INTO expenses (user_id, trip_id, description, amount_cents, currency, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                [(user_id, trip_id, e["description"], e["amount_cents"], e["currency"], now) for e in expenses],
+            )
             self._conn.execute(
                 "UPDATE proposals SET status = 'cancelled', decided_at = ? WHERE user_id = ? AND trip_id = ? AND status = 'pending'",
                 (now, user_id, trip_id),

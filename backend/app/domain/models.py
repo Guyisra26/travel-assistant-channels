@@ -100,7 +100,7 @@ class TripPlan(Frozen):
 
 
 class TripChange(Frozen):
-    """Which item of a booked trip an update sets, and the offer it replaces (None: the trip had none, so it is added)."""
+    """One item of a booked trip an update sets, and the offer it replaces (None: the trip had none, so it is added)."""
 
     # "leg": the name it was stored under when only a flight could be changed.
     item: Literal["outbound", "return", "hotel"] = Field(validation_alias=AliasChoices("item", "leg"))
@@ -112,8 +112,8 @@ class Proposal(Frozen):
 
     "Expired" is computed from expires_at. `plan` is the trip as it will be
     (for a cancellation: as it is), and `trip_id` the trip an update or a
-    cancellation acts on. An update of a trip (a flight or its hotel, added or
-    replaced) has the kind "flight_change": the stored table only allows that name.
+    cancellation acts on. An update of a trip (flights or its hotel, added or
+    replaced, one or several in one proposal) has the kind "flight_change": the stored table only allows that name.
     """
 
     id: str
@@ -130,7 +130,7 @@ class Proposal(Frozen):
     expires_at: datetime
     decided_at: datetime | None
     trip_id: int | None
-    change: TripChange | None = None  # only for an update of a trip
+    changes: list[TripChange] = []  # only for an update of a trip: one per item it sets, in trip order
 
 
 class Trip(Frozen):

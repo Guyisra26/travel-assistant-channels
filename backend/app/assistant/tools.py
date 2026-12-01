@@ -14,7 +14,6 @@ event loop's single thread, like everything else that touches the database.
 """
 
 from datetime import date
-from typing import Literal
 
 from pydantic_ai import ModelRetry, RunContext, ToolFailed
 
@@ -129,27 +128,34 @@ async def propose_trip(
 async def propose_trip_update(
     ctx: RunContext[Deps],
     trip_id: int,
-    item: Literal["outbound", "return", "hotel"],
-    new_offer_id: str,
+    outbound_offer_id: str | None = None,
+    return_flight_offer_id: str | None = None,
+    hotel_offer_id: str | None = None,
     business_reason: str | None = None,
 ) -> dict:
-    """Propose an update of a booked trip: it adds a flight or hotel the trip is missing, or replaces the one it has. This does not change anything until the user confirms.
+    """Propose an update of a booked trip: one call adds or replaces several of its items (outbound flight, return flight, hotel), each one it is missing added and each one it has replaced. This does not change anything until the user confirms.
 
-    Search first, then use the new offer id exactly as it appears in the
-    results: search_flights for "outbound" (the trip's route) or "return" (the
-    reverse route), on the day the user wants; search_hotels for "hotel" (in the
-    trip's city, for nights between its flights). One item cannot be removed:
-    only the whole trip can be cancelled. Returns the same statuses as
+    Give every item that must move together in the same call (a later
+    outbound and the later hotel dates it needs): one call is one proposal and
+    one confirmation, so the trip is never left half-updated. Give each id
+    exactly as it appears in a search result in this conversation:
+    search_flights for the outbound (the trip's route) or the return (the
+    reverse route), on the day the user wants; search_hotels for the hotel (in
+    the trip's city, for nights between its flights). An item cannot be
+    removed: only the whole trip can be cancelled. Returns the same statuses as
     propose_trip: "proposed", "needs_reason" or "blocked".
 
     Args:
         trip_id: Id of the trip, from the current state or get_my_trips.
-        item: Which item of the trip to set: "outbound" or "return" flight, or "hotel".
-        new_offer_id: Id of the new offer: a flight id from search_flights, or a hotel id from search_hotels for "hotel".
+        outbound_offer_id: Id of the new outbound flight, from search_flights.
+        return_flight_offer_id: Id of the new return flight, from search_flights.
+        hotel_offer_id: Id of the new hotel, from search_hotels.
         business_reason: The user's own words on why an out-of-policy offer is needed. Only when asked for.
     """
     try:
-        outcome = ctx.deps.booking.propose_trip_update(ctx.deps.user_id, trip_id, item, new_offer_id, business_reason)
+        outcome = ctx.deps.booking.propose_trip_update(
+            ctx.deps.user_id, trip_id, outbound_offer_id, return_flight_offer_id, hotel_offer_id, business_reason
+        )
     except BookingError as error:
         raise ModelRetry(str(error)) from error
     return _proposed(ctx, outcome, "propose_trip_update")

@@ -67,13 +67,14 @@ async def test_change_and_cancel_take_a_trip_id_and_no_user_and_change_nothing_t
     script = scripted("hello")
     await build_agent(script.model).run("hi", deps=deps())
     change, cancel = script.tool_schemas_seen["propose_trip_update"], script.tool_schemas_seen["propose_trip_cancellation"]
-    assert set(change["properties"]) == {"trip_id", "item", "new_offer_id", "business_reason"}
-    assert change["properties"]["item"]["enum"] == ["outbound", "return", "hotel"]
+    assert set(change["properties"]) == {"trip_id", "outbound_offer_id", "return_flight_offer_id", "hotel_offer_id", "business_reason"}
+    assert change["required"] == ["trip_id"]
     assert set(cancel["properties"]) == {"trip_id"}
     for name in ("propose_trip_update", "propose_trip_cancellation"):
         assert "until the user confirms" in script.tool_descriptions_seen[name]
     assert "whole trip" in script.tool_descriptions_seen["propose_trip_cancellation"]
-    for words in ("adds", "replaces", "search_flights", "search_hotels", "exactly", "whole trip"):
+    for words in ("adds", "replaces", "several", "same call", "search_flights", "search_hotels", "exactly", "whole trip",
+                  "proposed", "needs_reason", "blocked"):
         assert words in script.tool_descriptions_seen["propose_trip_update"]
 
 
@@ -84,11 +85,12 @@ async def test_the_instructions_say_how_to_change_or_add_to_a_trip():
     assert "propose_trip_update" in text and "propose_flight_change" not in text
     assert "separate" in text and "whole trip" in text
     assert "One search per message" in text
+    assert "ONE propose_trip_update" in text and "half-updated" in text
 
 
 @pytest.mark.parametrize(
     "call",
-    [ToolCallPart("propose_trip_update", {"trip_id": 99, "item": "outbound", "new_offer_id": "FL-X"}),
+    [ToolCallPart("propose_trip_update", {"trip_id": 99, "outbound_offer_id": "FL-X"}),
      ToolCallPart("propose_trip_cancellation", {"trip_id": 99})],
 )
 async def test_a_trip_id_the_user_does_not_have_is_sent_back_to_the_model(call):

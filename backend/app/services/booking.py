@@ -3,8 +3,8 @@
 - propose_trip: snapshots offers this user was shown, applies the policy, and
   saves a pending proposal. It books nothing.
 - propose_trip_update / propose_trip_cancellation: the same, for one of the
-  user's trips (add or replace a flight or its hotel; cancel it). They change
-  and cancel nothing.
+  user's trips (add or replace its flights and its hotel, several in one
+  proposal; cancel it). They change and cancel nothing.
 - confirm: the user's click. One transaction turns a pending, unexpired
   proposal into a trip and its expenses (or applies the change or the
   cancellation to its trip), from the stored snapshot. A second confirm (even a
@@ -88,9 +88,11 @@ def _utc(moment: datetime) -> datetime:
 
 
 def _proposal(row: sqlite3.Row) -> Proposal:
-    change = json.loads(row["change_json"]) if row["change_json"] else None
+    change = json.loads(row["change_json"]) if row["change_json"] else []
+    # A row saved before an update could set several items holds its one change as an object, not a list.
+    changes = change if isinstance(change, list) else [change]
     return Proposal.model_validate(
-        {**dict(row), "plan": json.loads(row["plan_json"]), "violations": json.loads(row["violations_json"]), "change": change}
+        {**dict(row), "plan": json.loads(row["plan_json"]), "violations": json.loads(row["violations_json"]), "changes": changes}
     )
 
 
@@ -143,27 +145,47 @@ def _price(offer: FlightOffer | HotelOffer) -> int:
     return offer.price_cents if isinstance(offer, FlightOffer) else offer.total_cents
 
 
-def _check_order(plan: TripPlan, advice: str | None = None) -> None:
+def _check_order(plan: TripPlan, advice: Callable[[str, str], str | None] = lambda *clashing: None) -> None:
     """Raise BookingError unless the return departs after the outbound lands and the hotel stay is within the flights' days.
 
-    Each message ends with what to search for instead; `advice`, when given, is that ending for every rule.
+    Each message ends with what to search for instead; `advice`, given the two items that clash, may say it instead.
     """
     out, back, hotel = plan.outbound, plan.return_flight, plan.hotel
     if out and back and _utc(back.depart_at) <= _utc(out.arrive_at):
         raise BookingError(
             f"The return flight departs {back.depart_at:%Y-%m-%d %H:%M}, before the outbound lands ({out.arrive_at:%Y-%m-%d %H:%M}). "
-            + (advice or "Ask the user for the return date, then search again.")
+            + (advice("outbound", "return") or "Ask the user for the return date, then search again.")
         )
     if hotel and out and hotel.check_in < out.depart_at.date():
         raise BookingError(
             f"The hotel's check-in {hotel.check_in} is before the outbound flight ({out.depart_at:%Y-%m-%d}). "
-            + (advice or "Search hotels for the dates of the flights and use an id from the results.")
+            + (advice("outbound", "hotel") or "Search hotels for the dates of the flights and use an id from the results.")
         )
     if hotel and back and hotel.check_out > back.depart_at.date():
         raise BookingError(
             f"The hotel's check-out {hotel.check_out} is after the return flight ({back.depart_at:%Y-%m-%d}). "
-            + (advice or "Search hotels for the dates of the flights and use an id from the results.")
+            + (advice("return", "hotel") or "Search hotels for the dates of the flights and use an id from the results.")
         )
+
+
+def _update_advice(trip: Trip, new: dict[str, FlightOffer | HotelOffer], clashing: tuple[str, str]) -> str | None:
+    """What to do when a trip update breaks the trip's order: search the new item again, or move the booked item it clashes with too.
+
+    None when both items that clash are new: they do not fit each other, so the rule's own ending says what to do.
+    """
+    mine = [i for i in clashing if i in new]
+    if len(mine) != 1:
+        return None
+    [item], [other] = mine, [i for i in clashing if i not in new]
+    offer, booked = new[item], getattr(trip.plan, _FIELD[other])
+    if item == "hotel":
+        instead = "Search hotels for the dates of the flights and use an id from the results."
+    else:
+        # The other item stays as booked, so a new flight that breaks the order is too late (outbound) or too early (return).
+        when = "an earlier" if item == "outbound" else "a later"
+        instead = f"Search {offer.origin}-{offer.destination} flights for {when} time that fits the rest of trip {trip.id}, and use an id from the results."
+    search = f"hotels in {booked.city}" if other == "hotel" else f"{booked.origin}-{booked.destination} flights"
+    return f"{instead} Or move the {_ITEM[other]} too: search {search} for the new dates and give every new id in one propose_trip_update call."
 
 
 def _city(code: str) -> str:
@@ -206,11 +228,15 @@ def _offer_ids(plan: TripPlan) -> tuple[str | None, ...]:
     return tuple(o.id if o else None for o in (plan.outbound, plan.return_flight, plan.hotel))
 
 
+def _change_difference(plan: TripPlan, change: TripChange) -> int:
+    """What one change of a trip update adds to its cost: the new item's price, minus the one it replaces."""
+    return _price(getattr(plan, _FIELD[change.item])) - (_price(change.previous) if change.previous else 0)
+
+
 def _difference(proposal: Proposal) -> int | None:
     """What confirming adds to the trip's cost (negative: a refund). None for a new trip."""
     if proposal.kind == "flight_change":
-        change = proposal.change
-        return _price(getattr(proposal.plan, _FIELD[change.item])) - (_price(change.previous) if change.previous else 0)
+        return sum(_change_difference(proposal.plan, change) for change in proposal.changes)
     if proposal.kind == "trip_cancellation":
         return -proposal.total_cents
     return None
@@ -226,8 +252,11 @@ def _done(proposal: Proposal, trip: Trip) -> str:
     if proposal.kind == "trip_cancellation":
         return f"Your trip is cancelled, with a refund of {euros(trip.total_cents)}. {simulated}"
     if proposal.kind == "flight_change":
-        thing = _thing(proposal.change)
-        if proposal.change.previous is None:
+        [change, *more] = proposal.changes
+        thing = _thing(change)
+        if more:
+            first = "Your trip update is sent to your manager for review." if proposal.requires_review else "Your trip is updated."
+        elif change.previous is None:
             first = f"Your new {thing} is sent to your manager for review." if proposal.requires_review else f"Your {thing} is added."
         else:
             first = f"Your {thing} change is sent to your manager for review." if proposal.requires_review else f"Your {thing} is changed."
@@ -239,8 +268,12 @@ def _done(proposal: Proposal, trip: Trip) -> str:
 def _pending_line(proposal: Proposal) -> str:
     """What a pending proposal would do, for the model."""
     if proposal.kind == "flight_change":
-        thing, total = _thing(proposal.change), euros(proposal.total_cents)
-        if proposal.change.previous is None:
+        [change, *more] = proposal.changes
+        thing, total = _thing(change), euros(proposal.total_cents)
+        if more:
+            does = " and ".join(f"{'changes' if c.previous else 'adds'} the {_ITEM[c.item]}" for c in proposal.changes)
+            return f"an update of trip {proposal.trip_id} that {does}, new total {total}"
+        if change.previous is None:
             return f"adding {'an' if thing[0] in 'aeiou' else 'a'} {thing} to trip {proposal.trip_id}, new total {total}"
         return f"a {thing} change on trip {proposal.trip_id}, new total {total}"
     if proposal.kind == "trip_cancellation":
@@ -256,15 +289,16 @@ def _thing(change: TripChange) -> str:
 
 
 def _noun(proposal: Proposal) -> str:
-    """The proposal in a sentence: "proposal", "flight change", "hotel change", "addition" or "cancellation"."""
+    """The proposal in a sentence: "proposal", "flight change", "hotel change", "addition", "trip update" or "cancellation"."""
     if proposal.kind == "flight_change":
-        return "addition" if proposal.change.previous is None else f"{_thing(proposal.change)} change"
+        [change, *more] = proposal.changes
+        return "trip update" if more else "addition" if change.previous is None else f"{_thing(change)} change"
     return _NOUN[proposal.kind]
 
 
-def _update_expense(proposal: Proposal) -> str:
-    """The expense line of a trip update's price difference. Never the trip's id: the user sees it."""
-    previous, new = proposal.change.previous, getattr(proposal.plan, _FIELD[proposal.change.item])
+def _update_expense(plan: TripPlan, change: TripChange) -> str:
+    """The expense line of one change's price difference. Never the trip's id: the user sees it."""
+    previous, new = change.previous, getattr(plan, _FIELD[change.item])
     if isinstance(new, HotelOffer):
         return f"Added hotel {new.name}" if previous is None else "Hotel change: price difference"
     if previous is None:
@@ -328,36 +362,41 @@ class Booking:
         self,
         user_id: str,
         trip_id: int,
-        item: Literal["outbound", "return", "hotel"],
-        new_offer_id: str,
+        outbound_offer_id: str | None = None,
+        return_flight_offer_id: str | None = None,
+        hotel_offer_id: str | None = None,
         business_reason: str | None = None,
     ) -> ProposeOutcome:
-        """Check the new offer fits the trip and the policy, and save a pending update that adds it, or replaces the trip's own. Changes nothing.
+        """Check the new offers fit the trip and the policy, and save one pending update that adds each, or replaces the trip's own. Changes nothing.
 
+        Every rule is checked on the trip as it will be, with all the new offers in it: a later outbound fits when
+        the later hotel it needs is in the same call, so a dependent change is one proposal and one confirm.
         There is no update that removes an item: that needs a partial refund, so only the whole trip can be cancelled.
         """
+        ids = {"outbound": outbound_offer_id, "return": return_flight_offer_id, "hotel": hotel_offer_id}
+        if not any(ids.values()):
+            raise BookingError("Give at least one offer id (an outbound flight, a return flight or a hotel). Search first and use an id from the results.")
         trip = self._active_trip(user_id, trip_id)
-        old = getattr(trip.plan, _FIELD[item])
-        new = self._seen(user_id, new_offer_id, HotelOffer if item == "hotel" else FlightOffer)
-        advice = None
-        if item == "hotel":
-            self._check_new_hotel(trip, old, new)
-        else:
-            self._check_new_flight(trip, item, old, new)
-            # The rest of the trip stays as booked, so a new flight that breaks the order is too late (outbound) or too early (return).
-            when = "an earlier" if item == "outbound" else "a later"
-            advice = f"Search {new.origin}-{new.destination} flights for {when} time that fits the rest of trip {trip_id}, and use an id from the results."
-        noun = "hotel" if item == "hotel" else "flight"
-        if new.currency != trip.currency:
-            raise BookingError(f"The new {noun} is in {new.currency}, but trip {trip_id} is in {trip.currency}. Search again and pick a {noun} in {trip.currency}.")
-        plan = trip.plan.model_copy(update={_FIELD[item]: new})
+        new = {item: self._seen(user_id, offer_id, HotelOffer if item == "hotel" else FlightOffer) for item, offer_id in ids.items() if offer_id}
+        plan = trip.plan.model_copy(update={_FIELD[item]: offer for item, offer in new.items()})
+        changes = [TripChange(item=item, previous=getattr(trip.plan, _FIELD[item])) for item in new]
+        for change in changes:
+            offer = new[change.item]
+            if change.item == "hotel":
+                self._check_new_hotel(trip, plan, change.previous, offer)
+            else:
+                self._check_new_flight(trip, plan, change.item, change.previous, offer)
+            noun = "hotel" if change.item == "hotel" else "flight"
+            if offer.currency != trip.currency:
+                raise BookingError(f"The new {noun} is in {offer.currency}, but trip {trip_id} is in {trip.currency}. Search again and pick a {noun} in {trip.currency}.")
         # Not _check_trip: its "already departed" and "check-in in the past" rules would block changing the return mid-trip.
-        _check_order(plan, advice)
+        _check_order(plan, lambda *clashing: _update_advice(trip, new, clashing))
+        olds = [change.previous for change in changes if change.previous]
         return self._propose(
             user_id, "flight_change", plan,
-            trip.total_cents - (_price(old) if old else 0) + _price(new), trip.currency,
-            [check_hotel(new) if item == "hotel" else check_flight(new)], business_reason,
-            until=min(_until(o) for o in (old, new) if o), trip_id=trip.id, change=TripChange(item=item, previous=old),
+            trip.total_cents - sum(map(_price, olds)) + sum(map(_price, new.values())), trip.currency,
+            [check_hotel(offer) if item == "hotel" else check_flight(offer) for item, offer in new.items()], business_reason,
+            until=min(map(_until, [*olds, *new.values()])), trip_id=trip.id, changes=changes,
         )
 
     def propose_trip_cancellation(self, user_id: str, trip_id: int) -> ProposeOutcome:
@@ -394,16 +433,16 @@ class Booking:
         else:
             # Read before the transaction: had the trip changed since, this proposal would no longer be pending.
             trip = _trip(self._store.trip(user_id, proposal.trip_id))
-            difference = _difference(proposal)
             if proposal.kind == "trip_cancellation":
-                status, description = "cancelled", "Refund: trip cancelled"
+                status, lines = "cancelled", [("Refund: trip cancelled", _difference(proposal))]
             else:
                 status = "sent_for_review" if proposal.requires_review else trip.status
-                description = _update_expense(proposal)
+                # One expense line per item it changes, so each reads as today's single change does.
+                lines = [(_update_expense(proposal.plan, c), _change_difference(proposal.plan, c)) for c in proposal.changes]
             applied = self._store.apply(
                 user_id, proposal_id, now, trip.id,
                 trip={"status": status, "plan_json": row["plan_json"], "total_cents": proposal.total_cents},
-                expense={"description": description, "amount_cents": difference, "currency": proposal.currency} if difference else None,
+                expenses=[{"description": d, "amount_cents": amount, "currency": proposal.currency} for d, amount in lines if amount],
             )
             trip_id = trip.id if applied else None
         if trip_id is not None:
@@ -461,9 +500,8 @@ class Booking:
             "proposal_kind": proposal.kind,
             "trip_id": proposal.trip_id,
             "difference_cents": _difference(proposal),
-            # A trip update: the item it sets, and the offer it replaces (None: it adds the item).
-            "changed_item": proposal.change.item if proposal.change else None,
-            "previous": proposal.change.previous.model_dump(mode="json") if proposal.change and proposal.change.previous else None,
+            # A trip update: each item it sets, and the offer it replaces (None: it adds the item). Empty for any other proposal.
+            "changes": [change.model_dump(mode="json") for change in proposal.changes],
             "title": trip_title(proposal.plan),
             "dates": trip_dates(proposal.plan),
         }
@@ -539,7 +577,7 @@ class Booking:
         business_reason: str | None,
         until: datetime,
         trip_id: int | None = None,
-        change: TripChange | None = None,
+        changes: Sequence[TripChange] = (),
         replaces: Sequence[str] = (),
     ) -> ProposeOutcome:
         """Apply the policy results, then save a pending proposal. A hard violation, or a soft one without a reason, saves nothing.
@@ -559,7 +597,7 @@ class Booking:
             id=secrets.token_urlsafe(16), user_id=user_id, kind=kind, status="pending", plan=plan,
             total_cents=total_cents, currency=currency, requires_review=bool(violations),
             business_reason=reason if violations else None, violations=violations,
-            created_at=now, expires_at=min(now + PROPOSAL_TTL, until), decided_at=None, trip_id=trip_id, change=change,
+            created_at=now, expires_at=min(now + PROPOSAL_TTL, until), decided_at=None, trip_id=trip_id, changes=list(changes),
         )
         self._store.add_proposal({
             **proposal.model_dump(include={"id", "user_id", "kind", "status", "total_cents", "currency", "business_reason", "trip_id"}),
@@ -568,7 +606,7 @@ class Booking:
             "violations_json": json.dumps([v.model_dump() for v in violations]),
             "created_at": _iso(proposal.created_at),
             "expires_at": _iso(proposal.expires_at),
-            "change_json": change.model_dump_json() if change else None,
+            "change_json": json.dumps([change.model_dump(mode="json") for change in changes]) if changes else None,
         }, replaces)
         return ProposeOutcome("proposed", violations, proposal)
 
@@ -598,8 +636,8 @@ class Booking:
         if hotel:
             self._check_stay(hotel, airports.city_of(out.destination) if out else None)
 
-    def _check_new_flight(self, trip: Trip, item: str, old: FlightOffer | None, new: FlightOffer) -> None:
-        """Raise BookingError unless `new` can be the trip's `item` flight: not departed, on the route the rest of the trip needs."""
+    def _check_new_flight(self, trip: Trip, plan: TripPlan, item: str, old: FlightOffer | None, new: FlightOffer) -> None:
+        """Raise BookingError unless `new` can be the trip's `item` flight: not departed, on the route the rest of `plan` (the trip as it will be) needs."""
         now = self._now()
         if old and _utc(old.depart_at) <= now:
             raise BookingError(f"The {item} flight of trip {trip.id} already departed, so it cannot be changed. Tell the user.")
@@ -611,20 +649,21 @@ class Booking:
             )
         # By city, as in _check_trip: a flight to Paris CDG fits a trip that flies back from Paris ORY.
         origin, destination = _city(new.origin), _city(new.destination)
-        other, hotel = trip.plan.return_flight if item == "outbound" else trip.plan.outbound, trip.plan.hotel
-        if old:
+        other, hotel = plan.return_flight if item == "outbound" else plan.outbound, plan.hotel
+        if old:  # the rest of the trip fits the old flight, so the new one keeps its route
             if (origin, destination) != (_city(old.origin), _city(old.destination)):
                 raise BookingError(
                     f"The new flight is {new.origin}-{new.destination}, but the {item} flight of trip {trip.id} is "
                     f"{old.origin}-{old.destination}. Search flights on the same route and use an id from the results."
                 )
-        elif other:  # an added flight is the other one's reverse
-            if (origin, destination) != (_city(other.destination), _city(other.origin)):
-                raise BookingError(
-                    f"The new flight is {new.origin}-{new.destination}, but the other flight of trip {trip.id} is "
-                    f"{other.origin}-{other.destination}. Search flights {other.destination}-{other.origin} and use an id from the results."
-                )
-        elif hotel:  # an added outbound lands in the hotel's city; an added return leaves from it
+            return
+        if other and (origin, destination) != (_city(other.destination), _city(other.origin)):  # an added flight is the other one's reverse
+            raise BookingError(
+                f"The new flight is {new.origin}-{new.destination}, but the other flight of trip {trip.id} is "
+                f"{other.origin}-{other.destination}. Search flights {other.destination}-{other.origin} and use an id from the results."
+            )
+        # Checked even next to the other flight: that one may be new in the same update, so not yet checked against the hotel.
+        if hotel:  # an added outbound lands in the hotel's city; an added return leaves from it
             city = destination if item == "outbound" else origin
             if city != hotel.city:
                 verb, preposition = ("lands in", "to") if item == "outbound" else ("leaves from", "from")
@@ -633,13 +672,13 @@ class Booking:
                     f"Search flights {preposition} {hotel.city} and use an id from the results."
                 )
 
-    def _check_new_hotel(self, trip: Trip, old: HotelOffer | None, new: HotelOffer) -> None:
-        """Raise BookingError unless `new` can be the trip's hotel: the current stay has not started, and the new one fits the trip's city."""
+    def _check_new_hotel(self, trip: Trip, plan: TripPlan, old: HotelOffer | None, new: HotelOffer) -> None:
+        """Raise BookingError unless `new` can be the trip's hotel: the current stay has not started, and the new one fits the city of `plan` (the trip as it will be)."""
         if old and old.check_in < self._now().astimezone(UTC).date():
             raise BookingError(f"The hotel stay of trip {trip.id} already started, so it cannot be changed. Tell the user.")
         if old and new.id == old.id:
             raise BookingError(f"{new.id} is already the hotel of trip {trip.id}. Ask the user which other hotel they want.")
-        out, back = trip.plan.outbound, trip.plan.return_flight
+        out, back = plan.outbound, plan.return_flight
         self._check_stay(new, _city(out.destination) if out else _city(back.origin) if back else None)
 
     def _check_stay(self, hotel: HotelOffer, city: str | None) -> None:

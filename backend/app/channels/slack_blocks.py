@@ -44,7 +44,7 @@ CONFIRM_ACTION, CANCEL_ACTION, PICK_ACTION = "proposal_confirm", "proposal_cance
 MAX_BLOCKS, HEADER_LIMIT, TEXT_LIMIT, VALUE_LIMIT = 49, 150, 3000, 2000
 TRIP_STATUS = {"booked": "Booked", "sent_for_review": "Sent for manager review", "cancelled": "Cancelled"}
 # Per kind of proposal: what a confirmed one did, and the label of its Confirm button.
-# A trip update (kind "flight_change") takes its title and its done words from UPDATE instead.
+# A trip update (kind "flight_change") takes its title and its done words from UPDATE, or from SEVERAL when it sets more than one item.
 DONE = {"trip": "Booked", "trip_cancellation": "Trip cancelled"}
 CONFIRM_LABEL = {"trip": "Confirm", "flight_change": "Confirm change", "trip_cancellation": "Confirm cancellation"}
 TITLE = {"trip": "Trip proposal", "trip_cancellation": "Trip cancellation"}
@@ -57,6 +57,7 @@ UPDATE = {
     ("return", False): ("Add return flight", "Return flight added"),
     ("hotel", False): ("Add hotel", "Hotel added"),
 }
+SEVERAL = ("Trip update", "Trip updated")
 # The words the web shows before a pick's policy message.
 POLICY_NOTE = {"soft": "Outside travel policy, needs a business reason.", "hard": "Not allowed by travel policy."}
 
@@ -176,22 +177,31 @@ _PROPOSAL_ITEMS = {
 }
 
 
-def changed(card: dict) -> tuple[str, dict | None]:
-    """A trip update's item ("outbound", "return" or "hotel") and the offer it replaces (None: it adds the item).
+def changes(card: dict) -> list[tuple[str, dict | None]]:
+    """A trip update's changes: each item it sets ("outbound", "return" or "hotel") and the offer it replaces (None: it adds the item).
 
-    A card saved before hotels could be changed or items added names its flight as changed_leg and previous_flight.
+    A card saved before an update could set several items names its one item as changed_item and previous; one
+    saved before hotels could be changed or items added, as changed_leg and previous_flight.
     """
+    if "changes" in card:
+        return [(change["item"], change["previous"]) for change in card["changes"]]
     if "changed_item" in card:
-        return card["changed_item"], card["previous"]
-    return card["changed_leg"], card["previous_flight"]
+        return [(card["changed_item"], card["previous"])]
+    return [(card["changed_leg"], card["previous_flight"])]
 
 
 def _title_and_done(card: dict) -> tuple[str, str]:
     kind = card.get("proposal_kind", "trip")
     if kind != "flight_change":
         return TITLE[kind], DONE[kind]
-    item, previous = changed(card)
-    return UPDATE[item, previous is not None]
+    [(item, previous), *more] = changes(card)
+    return SEVERAL if more else UPDATE[item, previous is not None]
+
+
+def _new_item(card: dict, item: str, previous: dict | None) -> str:
+    """One item a trip update sets and, under it, the offer it replaces."""
+    name, field, describe = _PROPOSAL_ITEMS[item]
+    return f"*New {name.lower()}* · {describe(card[field])}" + (f"\nwas: {describe(previous)}" if previous else "")
 
 
 def _proposal(card: dict) -> list[dict]:
@@ -199,13 +209,13 @@ def _proposal(card: dict) -> list[dict]:
     kind, currency, code = card.get("proposal_kind", "trip"), card["currency"], card["confirmation_code"]
     items = [f"*{name}* · {describe(card[field])}" for name, field, describe in _PROPOSAL_ITEMS.values() if card[field]]
     if kind == "flight_change":
-        item, previous = changed(card)
-        name, field, describe = _PROPOSAL_ITEMS[item]
-        difference = card["difference_cents"]
+        changed, difference = changes(card), card["difference_cents"]
+        [(item, previous), *more] = changed
+        fare = not more and previous and item != "hotel"  # one flight replaced: a fare; anything else: a price
         items = [
-            f"*{'Change' if previous else 'Add to'} trip {code}*",
-            f"*New {name.lower()}* · {describe(card[field])}" + (f"\nwas: {describe(previous)}" if previous else ""),
-            f"{'Fare' if previous and item != 'hotel' else 'Price'} difference *{'+' if difference > 0 else ''}{money(difference, currency)}* · "
+            f"*{'Update' if more else 'Change' if previous else 'Add to'} trip {code}*",
+            *(_new_item(card, *change) for change in changed),
+            f"{'Fare' if fare else 'Price'} difference *{'+' if difference > 0 else ''}{money(difference, currency)}* · "
             f"New total *{money(card['total_cents'], currency)}*",
         ]
     elif kind == "trip_cancellation":
