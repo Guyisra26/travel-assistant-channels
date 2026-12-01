@@ -117,11 +117,10 @@ def test_an_itinerary_between_airports_that_were_not_asked_for_is_left_out():
     [
         (urllib.error.URLError("no route to host"), "no route to host"),
         (TimeoutError("The read operation timed out"), "timed out"),
-        ({"error": "Google hasn't returned any results for this query."}, "returned any results"),  # SerpApi's "no flights", HTTP 200
-        ({"best_flights": [], "other_flights": []}, "no flights"),
+        ({"error": "Invalid API key. Your API key should be here: https://serpapi.com/manage-api-key"}, "Invalid API key"),  # HTTP 200
         ({"best_flights": [{"flights": []}]}, "unreadable itineraries: 1"),
     ],
-    ids=["network", "timeout", "no results", "empty", "unreadable"],
+    ids=["network", "timeout", "other error", "unreadable"],
 )
 def test_a_failing_search_falls_back_to_sample_flights_and_logs_why(caplog, answer, reason):
     caplog.set_level("INFO", logger=LOGGER)
@@ -134,6 +133,27 @@ def test_a_failing_search_falls_back_to_sample_flights_and_logs_why(caplog, answ
     assert "origins=TLV destinations=BER day=2026-12-10" in line and reason in line
     live_provider.search_flights(["TLV"], ["BER"], DAY)
     assert len(fetch.urls) == 2  # a failure is not kept: the next search asks again
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"error": "Google Flights hasn't returned any results for this query."},  # SerpApi's "no flights", HTTP 200
+        {"best_flights": [], "other_flights": []},
+        one_flight("HEL", "2026-12-10 08:00", "ARN", "2026-12-10 09:00", 60),  # readable, but not between the airports asked for
+    ],
+    ids=["no results", "no itineraries", "other airports only"],
+)
+def test_no_flights_is_an_empty_result_not_sample_flights_and_is_kept(caplog, answer):
+    caplog.set_level("INFO", logger=LOGGER)
+    fetch = Fetch(answer)
+    live_provider = provider(fetch)
+    assert live_provider.search_flights(["TLV"], ["BER"], DAY) == []
+    assert [r.getMessage() for r in caplog.records] == [
+        "serpapi_call origins=TLV destinations=BER day=2026-12-10", "serpapi_empty origins=TLV destinations=BER day=2026-12-10",
+    ]
+    assert live_provider.search_flights(["TLV"], ["BER"], DAY) == []
+    assert len(fetch.urls) == 1  # kept like any result: the same search asks again only after 30 minutes
 
 
 def test_an_http_error_falls_back_with_serpapis_own_reason(monkeypatch, caplog):

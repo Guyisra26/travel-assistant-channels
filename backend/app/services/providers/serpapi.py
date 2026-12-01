@@ -2,8 +2,10 @@
 
 One search is one API call, with every airport of both cities in it, and the free plan has 250 a month. So:
 - a result is kept for 30 minutes and shared by every user: the same route on the same day costs one call;
-- any failure (network, timeout, an HTTP error, searches used up, no flights) answers that search from the
-  fallback inventory instead, marked "fallback", so the card says "Sample data".
+- no flights on that route and day is a result too: an empty list, kept and logged (serpapi_empty), so the user is
+  told there are none, never shown invented ones;
+- any failure (network, timeout, an HTTP error, searches used up, an answer we cannot read) answers that search
+  from the fallback inventory instead, marked "fallback", so the card says "Sample data".
 Each real call and each fallback is logged, the fallback with its reason; a bug of ours falls back too, but is logged
 as an error with its traceback (serpapi_bug), so it never passes for a network failure. The API key is never logged.
 
@@ -27,6 +29,7 @@ log = logging.getLogger(__name__)
 
 URL = "https://serpapi.com/search.json"
 TIMEOUT_SECONDS = 20
+NO_RESULTS = "hasn't returned any results"  # how SerpApi says "no flights": an "error", with HTTP 200
 KEEP_SECONDS = 30 * 60
 
 
@@ -60,8 +63,13 @@ def _offer(itinerary: dict, day: date) -> FlightOffer:
 
 
 def _offers(answer: dict, origins: list[str], destinations: list[str], day: date) -> list[FlightOffer]:
-    """Every itinerary of an answer between the airports asked for, once each. Raises when there is none."""
-    if "error" in answer:  # also how SerpApi says "no flights", with HTTP 200
+    """Every itinerary of an answer between the airports asked for, once each. Empty when there are no flights.
+
+    Raises on any other error, and when itineraries came but none could be read: that is a failure, not "no flights".
+    """
+    if NO_RESULTS in answer.get("error", ""):
+        return []
+    if "error" in answer:
         raise ValueError(answer["error"])
     offers: dict[str, FlightOffer] = {}
     unreadable = 0
@@ -73,8 +81,8 @@ def _offers(answer: dict, origins: list[str], destinations: list[str], day: date
             continue
         if offer.origin in origins and offer.destination in destinations:
             offers.setdefault(offer.id, offer)  # listed twice: the first (best_flights come first) wins
-    if not offers:
-        raise ValueError(f"no flights in the answer (unreadable itineraries: {unreadable})")
+    if not offers and unreadable:
+        raise ValueError(f"no readable flights in the answer (unreadable itineraries: {unreadable})")
     return list(offers.values())
 
 
@@ -100,12 +108,14 @@ class SerpApiProvider:
         try:
             log.info("serpapi_call %s", where)
             offers = _offers(self._fetch(f"{URL}?{urllib.parse.urlencode(params)}"), origins, destinations, day)
-        except (OSError, RuntimeError, ValueError) as error:  # the network, SerpApi's own refusal, an answer with no flights
+        except (OSError, RuntimeError, ValueError) as error:  # the network, SerpApi's own refusal, an answer we cannot read
             log.warning("serpapi_fallback %s reason=%s: %s", where, type(error).__name__, self._safe(str(error)))
             return self._fallback.search_flights(origins, destinations, day)
         except Exception:  # a bug of ours: the search still answers, but it must not look like "no network" in the log
             log.error("serpapi_bug %s\n%s", where, self._safe(traceback.format_exc()))
             return self._fallback.search_flights(origins, destinations, day)
+        if not offers:
+            log.info("serpapi_empty %s", where)
         self._kept[key] = (self._clock(), offers)
         return offers
 

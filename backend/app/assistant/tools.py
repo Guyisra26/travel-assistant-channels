@@ -52,6 +52,8 @@ def _require_not_past(field: str, day: date, today: date) -> None:
 async def search_flights(ctx: RunContext[Deps], origin: str, destination: str, day: date) -> list[dict]:
     """Search one-way flights on one day. Returns up to three labelled picks, each with a reason and its travel policy result.
 
+    An empty list means no flights were found on that route that day: say so, offer another day or a nearby airport,
+    and never invent a flight.
     A pick with "booked": true is already on one of the user's trips.
 
     Args:

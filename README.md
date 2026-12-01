@@ -64,7 +64,7 @@ uv run uvicorn app.main:app --port 8000
 
 Open http://localhost:8000. The server serves the built page, so one address is enough.
 
-**Real flights (optional)**: put a SerpApi key in `SERPAPI_API_KEY` in `backend/.env` (locally) or in Render's dashboard. Flight searches then show real Google Flights offers and prices, marked live; hotels stay sample data. Each search is one API call (the free plan has 250 a month); a result is kept for 30 minutes and shared by all users. The server log has a `serpapi_call` line per real call and a `serpapi_fallback` line, with the reason, whenever a search fell back to sample flights. Tests never use the key.
+**Real flights (optional)**: put a SerpApi key in `SERPAPI_API_KEY` in `backend/.env` (locally) or in Render's dashboard. Flight searches then show real Google Flights offers and prices, marked live; hotels stay sample data. Each search is one API call (the free plan has 250 a month); a result is kept for 30 minutes and shared by all users. A route with no flights that day is shown as no flights, never as sample ones; only a failure falls back to sample flights. The server log has a `serpapi_call` line per real call, a `serpapi_empty` line when it found no flights, and a `serpapi_fallback` line, with the reason, whenever a search fell back to sample flights. Tests never use the key.
 
 ```bash
 cd backend && uv run pytest -q          # backend tests; no API key, no network
@@ -151,7 +151,7 @@ A tool result becomes a card (plain data) in `cards.py`. The web draws it with R
 | Server-sent events with the AG-UI event format | the user sees "Searching flights" while the turn runs | a plain request is less code and shows nothing until the end |
 | A turn keeps running when the browser disconnects | the reply is saved anyway; the page re-reads history instead of resending | resending is simpler and can run the turn twice |
 | SQLite, one file, one process | nothing to operate; enough for a demo | Postgres allows several processes and needs a server |
-| Real flights from Google Flights through SerpApi, behind the provider interface; sample hotels, and sample flights without a key or when a search fails | real prices with one call per search, kept 30 minutes for everyone so the free quota lasts; tests stay offline and deterministic; a sample result always says "Sample data" | Duffel's free test mode has a fake airline and prices; Amadeus Self-Service is shut down; Sabre needs a business approval |
+| Real flights from Google Flights through SerpApi, behind the provider interface; sample hotels, and sample flights without a key or when a search fails (no flights on a route is shown as no flights) | real prices with one call per search, kept 30 minutes for everyone so the free quota lasts; tests stay offline and deterministic; a sample result always says "Sample data" | Duffel's free test mode has a fake airline and prices; Amadeus Self-Service is shut down; Sabre needs a business approval |
 | Cities and airports from a static OpenTravelData file in the repo | any city resolves instantly, offline and for free, many times per turn | a lookup API per city name costs quota and time on every call |
 | Pydantic AI | tool calling, retries and a fake model for tests | the raw SDK has fewer moving parts and more code of my own |
 | One Docker image on Render with a disk | the same image runs locally and hosted; one origin, so the cookie simply works | static hosting plus an API needs cross-site cookies |
@@ -174,7 +174,7 @@ Limits:
 | the model, a tool or the 90 s timeout | an apology marked as an error, with no cards; the user's message is kept; nothing enters the model's memory; a proposal made in that turn is cancelled |
 | the connection drops mid-reply (web) | "the reply is on its way"; the page re-reads history, no resend |
 | bad input to a tool (unknown city, past date, checkout before check-in) | the model is told what was wrong and asks the user |
-| the flight API (network, 20 s timeout, HTTP error, searches used up, no flights) | sample flights for that search, marked "Sample data"; the server log says why |
+| the flight API (network, 20 s timeout, HTTP error, searches used up, an answer it cannot read) | sample flights for that search, marked "Sample data"; the server log says why. A route with no flights that day is not a failure: the user is told there are none |
 | too many messages (20 in 5 minutes per conversation) | a "too fast" message; the model is not called |
 | a request body over 64 KB | HTTP 413 |
 | Slack rejects the blocks | the reply is sent again as plain text |

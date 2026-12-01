@@ -74,6 +74,25 @@ async def test_a_flight_search_returns_a_card_with_the_tools_own_picks(tmp_path)
     assert reply.cards == [{"kind": "flight_picks", "picks": flight_picks()}]
 
 
+async def test_a_flight_search_that_finds_nothing_gives_the_model_an_empty_list_and_the_turn_ends_normally(tmp_path):
+    class NoFlights(FallbackProvider):
+        def search_flights(self, origins, destinations, day):
+            return []
+
+    script = scripted(ToolCallPart("search_flights", FLIGHT_ARGS), "No flights that day. Try the 8th?")
+    runner = Runner(
+        agent=build_agent(script.model),
+        conversations=Conversations(connect(tmp_path / "t.db")),
+        catalog=Catalog(NoFlights()),
+        booking=booking_of(tmp_path),
+        today=lambda: date(2026, 11, 29),
+    )
+    reply = await runner.run_turn("web:u1", "flights to Berlin on Dec 7")
+    assert reply == Reply("No flights that day. Try the 8th?", ok=True, cards=[{"kind": "flight_picks", "picks": []}])
+    assert tool_results(tmp_path, "web:u1") == {"search_flights": []}
+    assert "An empty list means no flights" in script.tool_descriptions_seen["search_flights"]
+
+
 @pytest.mark.parametrize(
     "call",
     [
