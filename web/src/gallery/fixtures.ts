@@ -73,6 +73,15 @@ export const olderFlightPicks: Card = {
   picks: [{ label: 'alternative', reason: 'Another good balance of price and travel time.', offer: { ...later, duration_minutes: undefined } }],
 };
 
+/** "A different flight that day": the one already on the trip is marked, with nothing to choose. */
+export const picksWithBooked: Card = {
+  kind: 'flight_picks',
+  picks: [
+    { label: 'best_overall', reason: 'Best balance of price and travel time.', offer: outbound, policy: { level: 'ok', rule: null, message: null }, booked: true },
+    { label: 'alternative', reason: 'Another good balance of price and travel time.', offer: later, policy: { level: 'ok', rule: null, message: null }, booked: false },
+  ],
+};
+
 export const hardPolicyPicks: Card = {
   kind: 'flight_picks',
   picks: [
@@ -172,7 +181,7 @@ export const proposals = (['trip', 'flight_change', 'trip_cancellation'] as cons
   cards: STATES.filter((s) => s !== 'sent_for_review' || kind === 'trip').map((status) => ({ status, card: proposalIn(kind, status) })),
 }));
 
-/** Two more updates of a booked trip. Like a flight change they are stored as a flight_change; changed_item and previous tell them apart. */
+/** More updates of a booked trip. Like a flight change they are stored as a flight_change; their changes (or, saved earlier, changed_item and previous) tell them apart. */
 const otherStay = hotel({ id: 'h-ibis', name: 'ibis Berlin Mitte', nightly_cents: 8900, total_cents: 26700, rating: 3.6, distance_to_center_km: 2.1 });
 const tripUpdate = (status: 'pending' | 'confirmed', id: string, change: Partial<TripProposal>): TripProposal => ({
   ...proposalIn('trip', status),
@@ -189,9 +198,21 @@ const hotelChange = (status: 'pending' | 'confirmed') =>
     changed_item: 'hotel', previous: stay, hotel: otherStay, difference_cents: otherStay.total_cents - stay.total_cents,
     total_cents: outbound.price_cents + back.price_cents + otherStay.total_cents,
   });
+// The outbound moves a day later and the hotel with it: one proposal, one confirm.
+const nextDay = flight({ id: 'f-ly2371-9', depart_at: '2026-12-09T07:10:00', arrive_at: '2026-12-09T10:35:00', price_cents: 31200 });
+const shorterStay = hotel({ id: 'h-motel-one-9', check_in: '2026-12-09', total_cents: 23800 });
+const outboundAndHotel = (status: 'pending' | 'confirmed') =>
+  tripUpdate(status, 'trip-update', {
+    dates: '9–11 Dec 2026',
+    changes: [{ item: 'outbound', previous: outbound }, { item: 'hotel', previous: stay }],
+    outbound: nextDay, hotel: shorterStay,
+    difference_cents: nextDay.price_cents - outbound.price_cents + shorterStay.total_cents - stay.total_cents,
+    total_cents: nextDay.price_cents + back.price_cents + shorterStay.total_cents,
+  });
 export const tripUpdates = [
   { title: 'Add return flight', cards: [addReturn('pending'), addReturn('confirmed')] },
   { title: 'Hotel change', cards: [hotelChange('pending'), hotelChange('confirmed')] },
+  { title: 'Trip update (outbound and hotel)', cards: [outboundAndHotel('pending'), outboundAndHotel('confirmed')] },
 ];
 
 /** A booking outside policy, before the user decides: the button sends it for review. */

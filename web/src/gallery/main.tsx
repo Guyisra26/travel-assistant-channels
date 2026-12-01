@@ -52,6 +52,7 @@ function Gallery() {
           {card(F.flightPicks, flightChoice(pickOffer(F.flightPicks, 1) as never), false)}
         </Section>
         <Section title="Flight picks in an older reply (no choice made)">{card(F.flightPicks, 'Something cheaper please', false)}</Section>
+        <Section title="Flight picks, the first already on your trip">{card(F.picksWithBooked)}</Section>
         <Section title="Flight pick, hard policy">{card(F.hardPolicyPicks)}</Section>
         <Section title="Flight pick, older card (no duration, no policy)">{card(F.olderFlightPicks)}</Section>
         <Section title="Hotel picks">{card(F.hotelPicks)}</Section>

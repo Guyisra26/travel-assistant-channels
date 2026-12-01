@@ -38,15 +38,21 @@ export type HotelOffer = {
 /** The travel policy result the server attached to an offer. Older history cards have none. */
 export type PickPolicy = { level: 'ok' | 'soft' | 'hard'; rule: string | null; message: string | null };
 
-export type Pick<O> = { label: PickLabel; reason: string; offer: O; policy?: PickPolicy };
+// booked: the offer is already on one of the user's trips. Older history cards have none.
+export type Pick<O> = { label: PickLabel; reason: string; offer: O; policy?: PickPolicy; booked?: boolean };
 
 export type ProposalStatus = 'pending' | 'confirmed' | 'sent_for_review' | 'cancelled' | 'expired';
 
 /**
  * What confirming does: book a new trip, update a booked trip, or cancel a booked trip.
- * 'flight_change' is every update (add a missing flight or hotel, or replace one): the name it is stored under.
+ * 'flight_change' is every update (add missing flights or the hotel, or replace them, one or several at once): the name it is stored under.
  */
 export type ProposalKind = 'trip' | 'flight_change' | 'trip_cancellation';
+
+export type TripItem = 'outbound' | 'return' | 'hotel';
+
+/** One item a trip update sets, and the offer it replaces (null: it adds the item). */
+export type TripChange = { item: TripItem; previous: FlightOffer | HotelOffer | null };
 
 /**
  * A trip the user can confirm or cancel. Its status is the server's; the browser only shows it.
@@ -61,8 +67,10 @@ export type TripProposal = {
   proposal_kind?: ProposalKind;
   trip_id?: number | null;
   difference_cents?: number | null; // price difference for an update (may be negative); minus the trip total for a cancellation
-  changed_item?: 'outbound' | 'return' | 'hotel' | null; // the item an update sets
-  previous?: FlightOffer | HotelOffer | null; // the offer an update replaces; null when it adds the item
+  changes?: TripChange[]; // each item an update sets; empty for any other proposal
+  // Cards saved before an update could set several items name its one item with these instead.
+  changed_item?: TripItem | null;
+  previous?: FlightOffer | HotelOffer | null;
   // Cards saved before hotels and additions name a changed flight with these instead.
   changed_leg?: 'outbound' | 'return' | null;
   previous_flight?: FlightOffer | null;

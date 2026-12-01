@@ -1,6 +1,6 @@
 // The cards a tool result becomes. Every value shown here comes from the card, never from the reply text.
 import { useEffect, useReducer, useState, type ReactNode } from 'react';
-import type { Card, Expense, FlightOffer, HotelOffer, PickLabel, PickPolicy, ProposalKind, Trip, TripProposal } from './types';
+import type { Card, Expense, FlightOffer, HotelOffer, PickLabel, PickPolicy, ProposalKind, Trip, TripChange, TripItem, TripProposal } from './types';
 import { carrierCode, clockTime, daysBetween, formatDuration, formatMoney, shortDate } from './format';
 
 const LABELS: Record<PickLabel, string> = {
@@ -46,7 +46,7 @@ export function CardView({ card, onDecide, ...choose }: { card: Card; onDecide: 
               {...p}
               sample={!allSample && p.offer.source === 'fallback'}
               showDate={!oneDay}
-              action={<PickAction text={flightChoice(p.offer)} name={`${p.offer.airline} ${p.offer.flight_number}`} sentences={card.picks.map((q) => flightChoice(q.offer))} {...choose} />}
+              action={p.booked ? <OnTrip /> : <PickAction text={flightChoice(p.offer)} name={`${p.offer.airline} ${p.offer.flight_number}`} sentences={card.picks.map((q) => flightChoice(q.offer))} {...choose} />}
             />
           ))}
         </PickGroup>
@@ -69,7 +69,7 @@ export function CardView({ card, onDecide, ...choose }: { card: Card; onDecide: 
               {...p}
               sample={!allSample && p.offer.source === 'fallback'}
               showDate={!sameStay}
-              action={<PickAction text={hotelChoice(p.offer)} name={p.offer.name} sentences={card.picks.map((q) => hotelChoice(q.offer))} {...choose} />}
+              action={p.booked ? <OnTrip /> : <PickAction text={hotelChoice(p.offer)} name={p.offer.name} sentences={card.picks.map((q) => hotelChoice(q.offer))} {...choose} />}
             />
           ))}
         </PickGroup>
@@ -181,6 +181,9 @@ function PickAction({ text, name, sentences, onChoose, disabled, answer = null, 
     </button>
   );
 }
+
+/** In place of Choose on a pick that is already on the user's trip: there is nothing to choose. */
+const OnTrip = () => <span className="inline-flex min-h-11 items-center text-xs font-medium text-muted">On your trip</span>;
 
 /** Keeps the price in the same place whether the pick has a button, "Chosen", or nothing. */
 const ActionSlot = ({ children }: { children: ReactNode }) => <span className="flex min-w-24 justify-end">{children}</span>;
@@ -318,17 +321,20 @@ function StatusChip({ chip }: { chip: Chip }) {
 }
 
 /** What a proposal card is drawn as: its kind or, for an update of a trip, what it changes or adds. */
-export type Variant = ProposalKind | 'hotel_change' | 'add_outbound' | 'add_return' | 'add_hotel';
+export type Variant = ProposalKind | 'hotel_change' | 'add_outbound' | 'add_return' | 'add_hotel' | 'trip_update';
 
-/** An update's item and the offer it replaces (null: it adds the item); a card saved before hotels and additions names a flight. */
-function changed(p: TripProposal) {
-  return { item: p.changed_item ?? p.changed_leg ?? null, previous: p.previous ?? p.previous_flight ?? null };
+/** An update's changes. A card saved before an update could set several items names its one item; one saved before hotels and additions, a flight. */
+function changesOf(p: TripProposal): TripChange[] {
+  if (p.changes) return p.changes;
+  const item = p.changed_item ?? p.changed_leg;
+  return item ? [{ item, previous: p.previous ?? p.previous_flight ?? null }] : [];
 }
 
-function variantOf(p: TripProposal): Variant {
+function variantOf(p: TripProposal, changes: TripChange[]): Variant {
   const kind = p.proposal_kind ?? 'trip';
-  const { item, previous } = changed(p);
-  if (kind !== 'flight_change' || !item) return kind;
+  if (kind !== 'flight_change' || changes.length === 0) return kind;
+  if (changes.length > 1) return 'trip_update';
+  const [{ item, previous }] = changes;
   if (previous) return item === 'hotel' ? 'hotel_change' : 'flight_change';
   return `add_${item}`;
 }
@@ -394,6 +400,15 @@ const WORDING: Record<Variant, Words> = {
   add_outbound: adding('Add outbound flight', 'flight'),
   add_return: adding('Add return flight', 'flight'),
   add_hotel: adding('Add hotel', 'hotel'),
+  trip_update: {
+    eyebrow: 'Trip update',
+    done: 'Updated',
+    confirm: ['Confirm change', 'Confirm'],
+    keep: ['Keep current trip', 'Keep trip'],
+    simulated: 'Simulated change, nothing was charged or refunded',
+    cancelled: 'Your trip was not changed',
+    expired: 'Ask again to update this trip',
+  },
   trip_cancellation: {
     eyebrow: 'Trip cancellation',
     done: 'Trip cancelled',
@@ -450,10 +465,12 @@ function ProposalCard({ proposal: p, onDecide, disabled }: { proposal: TripPropo
   const status = p.status === 'pending' && Date.parse(p.expires_at) <= Date.now() ? 'expired' : p.status;
   const review = p.policy.level === 'soft';
   const kind = p.proposal_kind ?? 'trip';
-  const variant = variantOf(p);
+  const changes = changesOf(p);
+  const variant = variantOf(p, changes);
   const words = WORDING[variant];
-  const { item, previous } = changed(p);
-  const sample = [p.outbound, p.return_flight, p.hotel, previous].some((offer) => offer?.source === 'fallback');
+  // A change's item says which kind of offer its `previous` is.
+  const was = (item: TripItem) => changes.find((c) => c.item === item)?.previous ?? null;
+  const sample = [p.outbound, p.return_flight, p.hotel, ...changes.map((c) => c.previous)].some((offer) => offer?.source === 'fallback');
   const closed = status === 'cancelled' || status === 'expired';
   const refund = p.difference_cents != null ? -p.difference_cents : p.total_cents;
 
@@ -492,10 +509,9 @@ function ProposalCard({ proposal: p, onDecide, disabled }: { proposal: TripPropo
         </header>
 
         <dl className={`divide-y divide-rule px-4 ${closed || (kind === 'trip_cancellation' && status === 'confirmed') ? 'text-muted' : ''}`}>
-          {/* changed_item says which kind of offer `previous` is */}
-          {p.outbound ? <FlightLine title="Outbound" flight={p.outbound} was={item === 'outbound' ? (previous as FlightOffer | null) : null} /> : null}
-          {p.return_flight ? <FlightLine title="Return" flight={p.return_flight} was={item === 'return' ? (previous as FlightOffer | null) : null} /> : null}
-          {p.hotel ? <HotelLine hotel={p.hotel} was={item === 'hotel' ? (previous as HotelOffer | null) : null} /> : null}
+          {p.outbound ? <FlightLine title="Outbound" flight={p.outbound} was={was('outbound') as FlightOffer | null} /> : null}
+          {p.return_flight ? <FlightLine title="Return" flight={p.return_flight} was={was('return') as FlightOffer | null} /> : null}
+          {p.hotel ? <HotelLine hotel={p.hotel} was={was('hotel') as HotelOffer | null} /> : null}
         </dl>
 
         {review ? (
