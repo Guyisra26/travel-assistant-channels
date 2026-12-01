@@ -8,7 +8,7 @@ const TOOL_LINES: Record<string, string> = {
   search_flights: 'Searching flights',
   search_hotels: 'Searching hotels',
   propose_trip: 'Preparing the trip proposal',
-  propose_flight_change: 'Preparing the flight change',
+  propose_trip_update: 'Preparing the trip change',
   propose_trip_cancellation: 'Preparing the cancellation',
   get_my_trips: 'Looking up your trips',
   get_my_expenses: 'Looking up your expenses',

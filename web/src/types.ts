@@ -42,7 +42,10 @@ export type Pick<O> = { label: PickLabel; reason: string; offer: O; policy?: Pic
 
 export type ProposalStatus = 'pending' | 'confirmed' | 'sent_for_review' | 'cancelled' | 'expired';
 
-/** What confirming does: book a new trip, change one flight of a booked trip, or cancel a booked trip. */
+/**
+ * What confirming does: book a new trip, update a booked trip, or cancel a booked trip.
+ * 'flight_change' is every update (add a missing flight or hotel, or replace one): the name it is stored under.
+ */
 export type ProposalKind = 'trip' | 'flight_change' | 'trip_cancellation';
 
 /**
@@ -57,9 +60,12 @@ export type TripProposal = {
   dates?: string; // "8–11 Dec 2026"
   proposal_kind?: ProposalKind;
   trip_id?: number | null;
-  difference_cents?: number | null; // fare difference for a change (may be negative); minus the trip total for a cancellation
+  difference_cents?: number | null; // price difference for an update (may be negative); minus the trip total for a cancellation
+  changed_item?: 'outbound' | 'return' | 'hotel' | null; // the item an update sets
+  previous?: FlightOffer | HotelOffer | null; // the offer an update replaces; null when it adds the item
+  // Cards saved before hotels and additions name a changed flight with these instead.
   changed_leg?: 'outbound' | 'return' | null;
-  previous_flight?: FlightOffer | null; // the flight a change replaces
+  previous_flight?: FlightOffer | null;
   status: ProposalStatus;
   outbound: FlightOffer | null;
   return_flight: FlightOffer | null;

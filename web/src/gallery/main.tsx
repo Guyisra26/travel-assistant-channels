@@ -72,6 +72,15 @@ function Gallery() {
             ))}
           </Section>
         ))}
+        {F.tripUpdates.map(({ title, cards }) => (
+          <Section key={title} title={`Proposal: ${title}`}>
+            {cards.map((c) => (
+              <Labelled key={c.status} label={c.status}>
+                {card(c)}
+              </Labelled>
+            ))}
+          </Section>
+        ))}
         <Section title="Proposal: trip, pending, outside policy">{card(F.pendingOutsidePolicy)}</Section>
         <Section title="Proposal: older card (no kind, title or dates)">{card(F.olderProposal)}</Section>
 
@@ -87,7 +96,7 @@ function Gallery() {
             <Labelled label="Run: search_flights" as="li">
               <ol><RunView run={{ tool: 'search_flights', startedAt: now - 6_000, cards: [], text: '' }} /></ol>
             </Labelled>
-            {['search_hotels', 'propose_trip', 'propose_flight_change', 'propose_trip_cancellation', 'get_my_trips', 'get_my_expenses'].map((tool) => (
+            {['search_hotels', 'propose_trip', 'propose_trip_update', 'propose_trip_cancellation', 'get_my_trips', 'get_my_expenses'].map((tool) => (
               <Labelled key={tool} label={`Run: ${tool}`} as="li">
                 <ol><RunView run={{ tool, startedAt: now - 3_000, cards: [], text: '' }} /></ol>
               </Labelled>

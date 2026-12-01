@@ -317,26 +317,56 @@ function StatusChip({ chip }: { chip: Chip }) {
   return <span className={`shrink-0 rounded px-2 py-0.5 text-xs font-medium ${TONES[chip.tone]}`}>{chip.label}</span>;
 }
 
-/** A proposal's status as one word. Green only once the thing asked for is done: booked, changed, cancelled. */
-export function proposalChip(kind: ProposalKind, status: TripProposal['status']): Chip {
+/** What a proposal card is drawn as: its kind or, for an update of a trip, what it changes or adds. */
+export type Variant = ProposalKind | 'hotel_change' | 'add_outbound' | 'add_return' | 'add_hotel';
+
+/** An update's item and the offer it replaces (null: it adds the item); a card saved before hotels and additions names a flight. */
+function changed(p: TripProposal) {
+  return { item: p.changed_item ?? p.changed_leg ?? null, previous: p.previous ?? p.previous_flight ?? null };
+}
+
+function variantOf(p: TripProposal): Variant {
+  const kind = p.proposal_kind ?? 'trip';
+  const { item, previous } = changed(p);
+  if (kind !== 'flight_change' || !item) return kind;
+  if (previous) return item === 'hotel' ? 'hotel_change' : 'flight_change';
+  return `add_${item}`;
+}
+
+/** A proposal's status as one word. Green only once the thing asked for is done: booked, changed, added, cancelled. */
+export function proposalChip(variant: Variant, status: TripProposal['status']): Chip {
   switch (status) {
     case 'pending':
       return { label: 'Proposed', tone: 'route' };
     case 'confirmed':
-      return { label: { trip: 'Booked', flight_change: 'Changed', trip_cancellation: 'Trip cancelled' }[kind], tone: 'success' };
+      return { label: WORDING[variant].done, tone: 'success' };
     case 'sent_for_review':
       return { label: 'Sent for review', tone: 'caution' };
     case 'cancelled':
-      return { label: kind === 'trip' ? 'Cancelled' : 'Dropped', tone: 'muted' };
+      return { label: variant === 'trip' ? 'Cancelled' : 'Dropped', tone: 'muted' };
     case 'expired':
       return { label: 'Expired', tone: 'muted' };
   }
 }
 
+type Words = { eyebrow: string; done: string; confirm: [string, string]; keep: [string, string]; simulated: string; cancelled: string; expired: string };
+
+/** An update that adds an item the trip is missing. */
+const adding = (eyebrow: string, noun: string): Words => ({
+  eyebrow,
+  done: 'Added',
+  confirm: ['Confirm change', 'Confirm'],
+  keep: ['Cancel proposal', 'Cancel'],
+  simulated: 'Simulated change, nothing was charged',
+  cancelled: 'Nothing was added to your trip',
+  expired: `Ask again to add this ${noun}`,
+});
+
 /** The words that change with what confirming does. A button label has a full form and a short one for phone width. */
-const WORDING: Record<ProposalKind, { eyebrow: string; confirm: [string, string]; keep: [string, string]; simulated: string; cancelled: string; expired: string }> = {
+const WORDING: Record<Variant, Words> = {
   trip: {
     eyebrow: 'Trip proposal',
+    done: 'Booked',
     confirm: ['Confirm booking', 'Confirm'],
     keep: ['Cancel proposal', 'Cancel'],
     simulated: 'Simulated booking, nothing was purchased',
@@ -345,14 +375,28 @@ const WORDING: Record<ProposalKind, { eyebrow: string; confirm: [string, string]
   },
   flight_change: {
     eyebrow: 'Flight change',
+    done: 'Changed',
     confirm: ['Confirm change', 'Confirm'],
     keep: ['Keep current flight', 'Keep flight'],
     simulated: 'Simulated change, nothing was charged or refunded',
     cancelled: 'Your flight was not changed',
     expired: 'Ask again to change this flight',
   },
+  hotel_change: {
+    eyebrow: 'Hotel change',
+    done: 'Changed',
+    confirm: ['Confirm change', 'Confirm'],
+    keep: ['Keep current hotel', 'Keep hotel'],
+    simulated: 'Simulated change, nothing was charged or refunded',
+    cancelled: 'Your hotel was not changed',
+    expired: 'Ask again to change this hotel',
+  },
+  add_outbound: adding('Add outbound flight', 'flight'),
+  add_return: adding('Add return flight', 'flight'),
+  add_hotel: adding('Add hotel', 'hotel'),
   trip_cancellation: {
     eyebrow: 'Trip cancellation',
+    done: 'Trip cancelled',
     confirm: ['Confirm cancellation', 'Confirm'],
     keep: ['Keep trip', 'Keep trip'],
     simulated: 'Simulated cancellation, nothing was refunded',
@@ -406,8 +450,10 @@ function ProposalCard({ proposal: p, onDecide, disabled }: { proposal: TripPropo
   const status = p.status === 'pending' && Date.parse(p.expires_at) <= Date.now() ? 'expired' : p.status;
   const review = p.policy.level === 'soft';
   const kind = p.proposal_kind ?? 'trip';
-  const words = WORDING[kind];
-  const sample = [p.outbound, p.return_flight, p.hotel, p.previous_flight].some((offer) => offer?.source === 'fallback');
+  const variant = variantOf(p);
+  const words = WORDING[variant];
+  const { item, previous } = changed(p);
+  const sample = [p.outbound, p.return_flight, p.hotel, previous].some((offer) => offer?.source === 'fallback');
   const closed = status === 'cancelled' || status === 'expired';
   const refund = p.difference_cents != null ? -p.difference_cents : p.total_cents;
 
@@ -428,12 +474,17 @@ function ProposalCard({ proposal: p, onDecide, disabled }: { proposal: TripPropo
               {p.dates ? <p className="text-xs text-muted">{p.dates}</p> : null}
             </div>
             <div className="flex flex-col items-end gap-1">
-              <StatusChip chip={proposalChip(kind, status)} />
+              <StatusChip chip={proposalChip(variant, status)} />
               <SampleTag show={sample} />
             </div>
           </div>
           {kind === 'flight_change' && p.difference_cents != null ? (
-            <LabelledAmount className="mt-2" label="Fare difference" value={signedMoney(p.difference_cents, p.currency)} struck={closed} />
+            <LabelledAmount
+              className="mt-2"
+              label={variant === 'flight_change' ? 'Fare difference' : 'Price difference'}
+              value={signedMoney(p.difference_cents, p.currency)}
+              struck={closed}
+            />
           ) : null}
           {kind === 'trip_cancellation' ? (
             <LabelledAmount className="mt-2" label="Refund" value={formatMoney(refund, p.currency)} struck={closed} />
@@ -441,9 +492,10 @@ function ProposalCard({ proposal: p, onDecide, disabled }: { proposal: TripPropo
         </header>
 
         <dl className={`divide-y divide-rule px-4 ${closed || (kind === 'trip_cancellation' && status === 'confirmed') ? 'text-muted' : ''}`}>
-          {p.outbound ? <FlightLine title="Outbound" flight={p.outbound} was={p.changed_leg === 'outbound' ? p.previous_flight : null} /> : null}
-          {p.return_flight ? <FlightLine title="Return" flight={p.return_flight} was={p.changed_leg === 'return' ? p.previous_flight : null} /> : null}
-          {p.hotel ? <HotelLine hotel={p.hotel} /> : null}
+          {/* changed_item says which kind of offer `previous` is */}
+          {p.outbound ? <FlightLine title="Outbound" flight={p.outbound} was={item === 'outbound' ? (previous as FlightOffer | null) : null} /> : null}
+          {p.return_flight ? <FlightLine title="Return" flight={p.return_flight} was={item === 'return' ? (previous as FlightOffer | null) : null} /> : null}
+          {p.hotel ? <HotelLine hotel={p.hotel} was={item === 'hotel' ? (previous as HotelOffer | null) : null} /> : null}
         </dl>
 
         {review ? (
@@ -526,7 +578,15 @@ function ProposalCard({ proposal: p, onDecide, disabled }: { proposal: TripPropo
 
 const flightTimes = (f: FlightOffer) => `${clockTime(f.depart_at)} to ${clockTime(f.arrive_at)}`;
 
-/** One flight as a line in a list. `was` is the flight a change replaces: shown struck through under the new one. */
+/** The offer a change replaces, struck through under the new one. */
+const Replaced = ({ children }: { children: ReactNode }) => (
+  <p className="text-xs text-muted">
+    <span className="sr-only">Replaces </span>
+    <del>{children}</del>
+  </p>
+);
+
+/** One flight as a line in a list. `was` is the flight a change replaces. */
 function FlightLine({ title, flight: f, was }: { title: string; flight: FlightOffer; was?: FlightOffer | null }) {
   const length = f.duration_minutes ? `, ${formatDuration(f.duration_minutes)}` : '';
   return (
@@ -537,25 +597,30 @@ function FlightLine({ title, flight: f, was }: { title: string; flight: FlightOf
       price={formatMoney(f.price_cents, f.currency)}
       extra={
         was ? (
-          <p className="text-xs text-muted">
-            <span className="sr-only">Replaces </span>
-            <del>
-              {was.airline} {was.flight_number}, {flightTimes(was)}, {formatMoney(was.price_cents, was.currency)}
-            </del>
-          </p>
+          <Replaced>
+            {was.airline} {was.flight_number}, {flightTimes(was)}, {formatMoney(was.price_cents, was.currency)}
+          </Replaced>
         ) : null
       }
     />
   );
 }
 
-function HotelLine({ hotel: h }: { hotel: HotelOffer }) {
+/** One hotel stay as a line in a list. `was` is the stay a change replaces. */
+function HotelLine({ hotel: h, was }: { hotel: HotelOffer; was?: HotelOffer | null }) {
   return (
     <Line
       title="Hotel"
       main={h.name}
       detail={`${daysBetween(h.check_in, h.check_out)} nights, ${shortDate(h.check_in)} to ${shortDate(h.check_out)}`}
       price={formatMoney(h.total_cents, h.currency)}
+      extra={
+        was ? (
+          <Replaced>
+            {was.name}, {shortDate(was.check_in)} to {shortDate(was.check_out)}, {formatMoney(was.total_cents, was.currency)}
+          </Replaced>
+        ) : null
+      }
     />
   );
 }

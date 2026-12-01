@@ -121,8 +121,8 @@ const baseProposal = (): TripProposal => ({
   proposal_kind: 'trip',
   trip_id: null,
   difference_cents: null,
-  changed_leg: null,
-  previous_flight: null,
+  changed_item: null,
+  previous: null,
   status: 'pending',
   outbound,
   return_flight: back,
@@ -154,8 +154,8 @@ function proposalIn(kind: TripProposal['proposal_kind'], status: (typeof STATES)
   }
   if (kind === 'flight_change') {
     p.trip_id = 7;
-    p.changed_leg = 'outbound';
-    p.previous_flight = outbound;
+    p.changed_item = 'outbound';
+    p.previous = outbound;
     p.outbound = later;
     p.difference_cents = later.price_cents - outbound.price_cents;
     p.total_cents += p.difference_cents;
@@ -171,6 +171,28 @@ export const proposals = (['trip', 'flight_change', 'trip_cancellation'] as cons
   kind,
   cards: STATES.filter((s) => s !== 'sent_for_review' || kind === 'trip').map((status) => ({ status, card: proposalIn(kind, status) })),
 }));
+
+/** Two more updates of a booked trip. Like a flight change they are stored as a flight_change; changed_item and previous tell them apart. */
+const otherStay = hotel({ id: 'h-ibis', name: 'ibis Berlin Mitte', nightly_cents: 8900, total_cents: 26700, rating: 3.6, distance_to_center_km: 2.1 });
+const tripUpdate = (status: 'pending' | 'confirmed', id: string, change: Partial<TripProposal>): TripProposal => ({
+  ...proposalIn('trip', status),
+  proposal_id: `p-${id}-${status}`,
+  proposal_kind: 'flight_change',
+  trip_id: 7,
+  ...change,
+});
+// The trip had its outbound only: the return is added, so nothing is replaced and the difference is the new fare.
+const addReturn = (status: 'pending' | 'confirmed') =>
+  tripUpdate(status, 'add-return', { changed_item: 'return', previous: null, hotel: null, difference_cents: back.price_cents, total_cents: outbound.price_cents + back.price_cents });
+const hotelChange = (status: 'pending' | 'confirmed') =>
+  tripUpdate(status, 'hotel-change', {
+    changed_item: 'hotel', previous: stay, hotel: otherStay, difference_cents: otherStay.total_cents - stay.total_cents,
+    total_cents: outbound.price_cents + back.price_cents + otherStay.total_cents,
+  });
+export const tripUpdates = [
+  { title: 'Add return flight', cards: [addReturn('pending'), addReturn('confirmed')] },
+  { title: 'Hotel change', cards: [hotelChange('pending'), hotelChange('confirmed')] },
+];
 
 /** A booking outside policy, before the user decides: the button sends it for review. */
 export const pendingOutsidePolicy: TripProposal = { ...proposalIn('trip', 'pending'), policy: soft, proposal_id: 'p-soft' };

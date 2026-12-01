@@ -12,6 +12,10 @@ const flight = (id: string, number: string, price_cents: number) => ({
   id, origin: 'TLV', destination: 'BER', depart_at: '2026-12-08T07:10:00', arrive_at: '2026-12-08T10:35:00',
   airline: 'EL AL', flight_number: number, stops: 0, cabin: 'economy', price_cents, currency: 'EUR', source: 'live',
 });
+const hotel = (id: string, name: string, total_cents: number) => ({
+  id, name, city: 'Berlin', check_in: '2026-12-08', check_out: '2026-12-10', nightly_cents: total_cents / 2, total_cents,
+  currency: 'EUR', rating: 4.1, distance_to_center_km: 1.2, lat: null, lng: null, source: 'live',
+});
 const proposal = (extra: object) => ({
   kind: 'trip_proposal', proposal_id: 'p1', status: 'pending', outbound: flight('f1', 'LY2371', 30000), return_flight: null, hotel: null,
   total_cents: 61100, currency: 'EUR', policy: { level: 'ok', violations: [] }, business_reason: null,
@@ -86,6 +90,34 @@ describe('CardView', () => {
     expect(html).toMatch(/<del>EL AL LY 2373/);
   });
 
+  it('draws a flight change card saved before trip updates (changed_leg, previous_flight) exactly like a new one', () => {
+    const was = flight('f0', 'LY 2373', 26000);
+    const saved = render(proposal({ proposal_kind: 'flight_change', changed_leg: 'outbound', previous_flight: was, difference_cents: 4000 }));
+    expect(saved).toBe(render(proposal({ proposal_kind: 'flight_change', changed_item: 'outbound', previous: was, difference_cents: 4000 })));
+  });
+
+  it('titles an added return flight as an addition, with no replaced item and what it adds', () => {
+    const back = { ...flight('f2', 'LY 2372', 18000), origin: 'BER', destination: 'TLV' };
+    const html = render(proposal({ proposal_kind: 'flight_change', trip_id: 3, changed_item: 'return', previous: null, return_flight: back, difference_cents: 18000 }));
+    expect(html).toContain('Add return flight');
+    expect(html).not.toContain('Flight change');
+    expect(html).not.toContain('<del>');
+    expect(html).toContain('+€180');
+    expect(html).not.toMatch(/trip 3/i);
+  });
+
+  it.each([['outbound', 'Add outbound flight'], ['hotel', 'Add hotel']])('titles an added %s as %s', (item, title) => {
+    expect(render(proposal({ proposal_kind: 'flight_change', changed_item: item, previous: null, hotel: hotel('h1', 'New Inn', 8000), difference_cents: 8000 }))).toContain(title);
+  });
+
+  it('strikes the replaced hotel through for a hotel change', () => {
+    const html = render(proposal({ proposal_kind: 'flight_change', changed_item: 'hotel', previous: hotel('h0', 'Old Inn', 8000), hotel: hotel('h1', 'New Inn', 10000), difference_cents: 2000 }));
+    expect(html).toContain('Hotel change');
+    expect(html).toMatch(/<del>Old Inn/);
+    expect(html).toContain('+€20');
+    expect(html).toContain('Keep current hotel');
+  });
+
   it('shows an expired pending proposal as expired, with no buttons', () => {
     const html = render(proposal({ expires_at: '2020-01-01T00:00:00Z' }));
     expect(html).toContain('Expired');
@@ -131,6 +163,9 @@ describe('proposalChip', () => {
     expect(proposalChip('trip', 'cancelled')).toEqual({ label: 'Cancelled', tone: 'muted' });
     expect(proposalChip('trip_cancellation', 'cancelled')).toEqual({ label: 'Dropped', tone: 'muted' });
     expect(proposalChip('flight_change', 'expired')).toEqual({ label: 'Expired', tone: 'muted' });
+    expect(proposalChip('hotel_change', 'confirmed')).toEqual({ label: 'Changed', tone: 'success' });
+    expect(proposalChip('add_return', 'confirmed')).toEqual({ label: 'Added', tone: 'success' });
+    expect(proposalChip('add_hotel', 'cancelled')).toEqual({ label: 'Dropped', tone: 'muted' });
   });
 
   it('marks a cancelled trip red, not only grey', () => {
